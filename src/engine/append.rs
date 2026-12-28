@@ -338,7 +338,10 @@ impl Append {
         let style = sheet.style(Pos::new(to, above));
         let is_plain_number = matches!(cell.style.format, Format::Auto | Format::Number)
             && matches!(super::value::parse_literal(&cell.input).0, Value::Num(_));
+        let is_box = style.format == Format::Checkbox
+            && matches!(super::value::parse_literal(&cell.input).0, Value::Bool(_));
         let keeps = cell.style.format != style.format
+            && !is_box
             && !(is_plain_number && matches!(style.format, Format::Number | Format::Currency(_)));
         cell.style = Style {
             format: if keeps {

@@ -179,13 +179,17 @@ pub fn picker(t: &Theme, key: &str, label: &str, shown: &str) -> El {
         )
 }
 
-pub fn check(t: &Theme, key: &str, label: &str, on: bool) -> El {
-    let mark = el()
-        .size(16.0, 16.0)
+/// A checkbox's box.
+pub fn check_mark(t: &Theme, on: bool, ink: Color) -> El {
+    el().size(16.0, 16.0)
         .center()
         .radius(4.0)
-        .fill(if on { t.accent } else { t.field })
-        .children(on.then(|| icon(&icons::CHECK, 12.0).color(t.on_accent)));
+        .fill(if on { ink } else { t.field })
+        .children(on.then(|| icon(&icons::CHECK, 12.0).color(t.on_accent)))
+}
+
+pub fn check(t: &Theme, key: &str, label: &str, on: bool) -> El {
+    let mark = check_mark(t, on, t.accent);
     row()
         .key(key.to_string())
         .role("checkbox")
@@ -992,6 +996,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
         Format::Currency(money) => money.name(),
         Format::Percent => "Percent",
         Format::Date => "Date",
+        Format::Checkbox => "Checkbox",
         Format::Text => "Plain Text",
     };
     let format = button(t, "format", "Number Format")
