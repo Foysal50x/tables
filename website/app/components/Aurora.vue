@@ -44,10 +44,13 @@ onMounted(async () => {
     watch.observe(canvas.value)
     dark.addEventListener('change', update)
     still.addEventListener('change', update)
-    surface.onResize(() => { if (still.matches) update() })
+    // The surface only finds its new size as it draws, which a still picture doesn't do by itself.
+    const sized = new ResizeObserver(() => { if (still.matches) update() })
+    sized.observe(canvas.value)
 
     stop = () => {
       watch.disconnect()
+      sized.disconnect()
       dark.removeEventListener('change', update)
       still.removeEventListener('change', update)
       gpu.dispose()
