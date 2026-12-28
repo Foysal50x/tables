@@ -3091,3 +3091,59 @@ mod summarizing {
         assert_eq!(w.rt.state.doc().sheets.len(), 2);
     }
 }
+
+#[cfg(target_os = "macos")]
+mod printing {
+    use super::*;
+    use crate::print::{Item, Pages, lay_out};
+
+    fn texts(pages: &Pages) -> Vec<Vec<&str>> {
+        fn text(item: &Item) -> Option<&str> {
+            match item {
+                Item::Text { text, .. } => Some(text),
+                _ => None,
+            }
+        }
+        (pages.pages.iter())
+            .map(|page| page.iter().filter_map(text).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_heading_row_is_on_every_page_and_no_row_is_lost() {
+        let mut w = Window::blank();
+        let rows: Vec<String> = (1..=100).map(|n| format!("row {n}\t{n}")).collect();
+        w.rt.paste(format!("Name\tN\n{}", rows.join("\n")));
+        w.frames(2);
+        w.run("header");
+        let pages = lay_out(&w.rt.state).unwrap();
+        let texts = texts(&pages);
+        assert!(texts.len() > 1);
+        assert!(texts.iter().all(|page| page[..2] == ["Name", "N"]));
+        let printed: Vec<_> = (texts.iter().flatten())
+            .filter(|s| s.starts_with("row"))
+            .collect();
+        assert_eq!(printed.len(), 100);
+        assert_eq!((*printed[0], *printed[99]), ("row 1", "row 100"));
+    }
+
+    #[test]
+    fn columns_fit_one_page_until_nobody_could_read_them() {
+        let fits = |cols: usize| {
+            let mut w = Window::blank();
+            w.rt.paste(vec!["7"; cols].join("\t"));
+            w.frames(2);
+            let pages = lay_out(&w.rt.state).unwrap();
+            for item in pages.pages.iter().flatten() {
+                if let Item::Text { x, w, .. } = item {
+                    assert!(*x >= 36.0 && x + w <= pages.w - 36.0);
+                }
+            }
+            (pages.pages.len(), pages.w > pages.h)
+        };
+        assert_eq!(fits(4), (1, false));
+        assert_eq!(fits(12), (1, true));
+        assert_eq!(fits(50), (3, true));
+        assert!(lay_out(&Window::blank().rt.state).is_err());
+    }
+}

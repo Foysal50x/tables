@@ -13,7 +13,7 @@ use crate::actions;
 use crate::app::{App, Hold};
 use crate::edit::Place;
 use crate::engine::refs::same_name;
-use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Tint, Value, col_name, parse, value};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint, Value, col_name, parse, value};
 use crate::theme::{Theme, cell_font, font, text_width};
 use crate::ui;
 
@@ -22,7 +22,7 @@ pub const ROW_H: f32 = 26.0;
 pub const HEAD_H: f32 = 24.0;
 /// The strip of row numbers.
 pub const GUTTER: f32 = 44.0;
-const PAD: f32 = 7.0;
+pub const PAD: f32 = 7.0;
 pub const SCROLLER: &str = "grid-scroll";
 /// Rows and columns drawn past each edge, so a small scroll rebuilds nothing.
 const SPARE: u32 = 6;
@@ -34,7 +34,7 @@ pub struct Band {
     pub rows: (u32, u32),
 }
 
-fn col_x(sheet: &Sheet, col: u32) -> f32 {
+pub fn col_x(sheet: &Sheet, col: u32) -> f32 {
     (0..col).map(|c| sheet.width(c)).sum()
 }
 
@@ -272,10 +272,10 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
 }
 
 /// How wide a cell's checkbox is.
-const BOX: f32 = 16.0;
+pub const BOX: f32 = 16.0;
 
 /// How far into a cell `w` wide its checkbox starts.
-fn box_left(align: Option<HAlign>, w: f32) -> f32 {
+pub fn box_left(align: Option<HAlign>, w: f32) -> f32 {
     match align.unwrap_or(HAlign::Center) {
         HAlign::Left => PAD,
         HAlign::Center => (w - BOX) / 2.0,
@@ -565,12 +565,8 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
     let computed = app.calc().values().get(&p);
     let value = computed.map_or(&Value::Empty, |c| &c.value);
     if let Value::Spark(ns) = value {
-        let ink = match (style.color, style.fill) {
-            (Some(tint), _) => t.ink(tint),
-            (None, Some(_)) => t.text_on(style.fill),
-            (None, None) => t.accent,
-        };
-        return canvas(spark(ns, w, ink))
+        let line = Shape::new().stroke(spark_points(ns, w), 1.5, spark_ink(t, style));
+        return canvas(line)
             .key(p.to_string())
             .label(app.calc().display(sheet, p))
             .absolute(x, y)
@@ -585,18 +581,51 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
             .absolute(x + box_left(style.align, w), y + (ROW_H - BOX) / 2.0)
             .inert();
     }
-    let mut shown = app.calc().display(sheet, p);
+    let shown = shown(app, t, p, x, w);
+    let e = text(shown.text)
+        .key(p.to_string())
+        .font(cell_font(style.bold, style.italic))
+        .color(shown.ink)
+        .align(match shown.align {
+            HAlign::Left => Align::Start,
+            HAlign::Center => Align::Center,
+            HAlign::Right => Align::End,
+        })
+        .align_y(Align::Center)
+        .truncate_fade()
+        .absolute(shown.x, y)
+        .size(shown.w, ROW_H)
+        .px(PAD);
+    e.inert()
+}
+
+/// What a cell shows, and where.
+pub struct Shown {
+    pub text: String,
+    pub x: f32,
+    pub w: f32,
+    pub align: HAlign,
+    pub ink: Color,
+}
+
+/// Fits what a cell shows into its place at `x`, `w` wide, or over empty neighbours.
+pub fn shown(app: &App, t: &Theme, p: Pos, x: f32, w: f32) -> Shown {
+    let sheet = app.sheet();
+    let style = app.drawn_style(p);
+    let computed = app.calc().values().get(&p);
+    let value = computed.map_or(&Value::Empty, |c| &c.value);
+    let mut text = app.calc().display(sheet, p);
     let align = style.align.unwrap_or(match value {
         Value::Num(_) => HAlign::Right,
         Value::Bool(_) | Value::Err(_) => HAlign::Center,
         _ => HAlign::Left,
     });
-    let need = text_width(&shown, style.bold);
+    let need = text_width(&text, style.bold);
     let room = w - 2.0 * PAD;
     let (mut x, mut w) = (x, w);
     if let Value::Num(n) = value {
         if need > room {
-            shown = squeeze(
+            text = squeeze(
                 *n,
                 computed.map_or(Format::Auto, |c| c.format),
                 style.decimals,
@@ -632,25 +661,25 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
         (_, Some(tint)) => t.ink(tint),
         _ => t.text_on(style.fill),
     };
-    let e = text(shown)
-        .key(p.to_string())
-        .font(cell_font(style.bold, style.italic))
-        .color(ink)
-        .align(match align {
-            HAlign::Left => Align::Start,
-            HAlign::Center => Align::Center,
-            HAlign::Right => Align::End,
-        })
-        .align_y(Align::Center)
-        .truncate_fade()
-        .absolute(x, y)
-        .size(w, ROW_H)
-        .px(PAD);
-    e.inert()
+    Shown {
+        text,
+        x,
+        w,
+        align,
+        ink,
+    }
+}
+
+pub fn spark_ink(t: &Theme, style: Style) -> Color {
+    match (style.color, style.fill) {
+        (Some(tint), _) => t.ink(tint),
+        (None, Some(_)) => t.text_on(style.fill),
+        (None, None) => t.accent,
+    }
 }
 
 /// A line through `ns` across a cell `w` wide, flat when there is only one.
-fn spark(ns: &[f64], w: f32, ink: Color) -> Shape {
+pub fn spark_points(ns: &[f64], w: f32) -> Vec<[f32; 2]> {
     const MARGIN: f32 = 6.0;
     let (left, right) = (PAD, (w - PAD).max(PAD));
     let step = (right - left) / (ns.len().max(2) - 1) as f32;
@@ -663,7 +692,7 @@ fn spark(ns: &[f64], w: f32, ink: Color) -> Shape {
     if let [[_, y]] = points[..] {
         points.push([right, y]);
     }
-    Shape::new().stroke(points, 1.5, ink)
+    points
 }
 
 /// A number too wide for its column, with fewer decimals until it fits, or `###`.
