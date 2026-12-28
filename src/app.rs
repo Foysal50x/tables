@@ -14,7 +14,8 @@ use crate::samples;
 use crate::store::{self, Deleted, Doc, Selection};
 use crate::swipe::Swipe;
 
-pub const APP_ID: &str = "app.tables";
+/// This fork's own, so it never shares saved tables with the official app, `app.tables`.
+pub const APP_ID: &str = "io.github.foysal50x.tables";
 /// Seconds of quiet after an edit before it's written.
 const SAVE_AFTER: f64 = 0.4;
 const UNDO_LIMIT: usize = 200;
@@ -72,6 +73,8 @@ pub struct App {
     pub swipe: Swipe,
     /// Deleted tables, newest first.
     pub deleted: Vec<Deleted>,
+    /// How many saved tables this version can't read. They stay saved as they are.
+    pub unreadable: usize,
     /// The list shows the deleted tables instead.
     pub showing_deleted: bool,
     /// Tables deleted since the last edit, which Undo brings back, last one first.
@@ -120,15 +123,16 @@ impl App {
     pub fn with(mut prefs: Prefs) -> Self {
         let saved = store::load(&prefs);
         let deleted = store::load_deleted(&mut prefs, now_ms());
+        let unreadable = store::unreadable(&prefs);
         let fresh = saved.is_none();
         let mut docs = saved.unwrap_or_else(|| samples::all(now_ms()));
         if docs.is_empty() {
-            docs.push(Doc::new(
-                "first".into(),
-                String::new(),
-                now_ms(),
-                Sheet::default(),
-            ));
+            let id = if store::is_unreadable(&prefs, "first") {
+                now_ms().to_string()
+            } else {
+                "first".into()
+            };
+            docs.push(Doc::new(id, String::new(), now_ms(), Sheet::default()));
         }
         docs.sort_by_key(|d| std::cmp::Reverse(d.modified));
         let mut app = Self {
@@ -144,6 +148,7 @@ impl App {
             menu: None,
             swipe: Swipe::default(),
             deleted,
+            unreadable,
             showing_deleted: false,
             undeletes: Vec::new(),
             clip: None,
