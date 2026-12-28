@@ -152,7 +152,7 @@ impl Value {
 }
 
 /// A currency, by its place in the list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Money(u8);
 
 /// The currency of each amount in a row, where it names one.

@@ -268,8 +268,9 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, layer: &mut Vec<El>) {
         notes.push("Whole rows go, with what they have in the other columns.".into());
     }
     if c.broken > 0 {
+        let verb = if c.broken == 1 { "reads" } else { "read" };
         notes.push(format!(
-            "{} will show #REF!, because what they read goes.",
+            "{} {verb} cells that go, and can show #REF!.",
             counted(c.broken, "formula")
         ));
     }

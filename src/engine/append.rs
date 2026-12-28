@@ -1,7 +1,7 @@
 //! Adds a file's rows below the ones a sheet has: columns meet by their headings, and rows the
 //! sheet already has are left out.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use super::date::Order;
@@ -275,7 +275,7 @@ impl Append {
             return;
         }
         // Counted, so that two coffees on one day are two when the sheet has only one of them.
-        let mut there: HashMap<Vec<Same>, Vec<(Currencies, usize)>> = HashMap::new();
+        let mut there: HashMap<Vec<Same>, BTreeMap<Currencies, usize>> = HashMap::new();
         if let Some(last) = last.filter(|_| self.skip && !old.is_empty()) {
             for r in self.heads.map_or(0, |h| h + 1)..=last {
                 let row: Vec<Same> = (old.iter())
@@ -284,14 +284,11 @@ impl Append {
                 let money = (old.iter())
                     .map(|(_, to)| results.money(Pos::new(*to, r)))
                     .collect();
-                let like = there.entry(row).or_default();
-                match like.iter_mut().find(|(m, _)| *m == money) {
-                    Some((_, n)) => *n += 1,
-                    None => like.push((money, 1)),
-                }
+                *there.entry(row).or_default().entry(money).or_default() += 1;
             }
         }
         let first = usize::from(plan.header);
+        let mut new = Vec::new();
         for r in first..first + plan.count() {
             let is = |c: u32| Same::of(own.value(Pos::new(c, r as u32)));
             if used.iter().all(|(c, _)| is(*c) == Same::Empty) {
@@ -301,19 +298,30 @@ impl Append {
             let money: Vec<_> = (old.iter())
                 .map(|(c, _)| own.money(Pos::new(*c, r as u32)))
                 .collect();
-            let mut like: Vec<_> = (there.get_mut(&row).into_iter().flatten())
-                .filter(|(m, n)| *n > 0 && Money::may_match(m, &money))
-                .collect();
-            // One in the very same currency goes before one that names none.
-            like.sort_by_key(|(m, _)| *m != money);
-            match like.first_mut() {
-                Some((_, n)) => {
-                    *n -= 1;
-                    self.known += 1;
+            new.push((r, row, money));
+        }
+        // An amount that names no currency can be in any, so it takes what the others leave.
+        new.sort_by_key(|(_, _, money)| money.iter().filter(|m| m.is_none()).count());
+        for (r, row, money) in new {
+            let known = there.get_mut(&row).and_then(|like| {
+                let same = if like.contains_key(&money) {
+                    money
+                } else {
+                    (like.keys().find(|m| Money::may_match(m, &money)))?.clone()
+                };
+                let n = like.get_mut(&same)?;
+                *n -= 1;
+                if *n == 0 {
+                    like.remove(&same);
                 }
+                Some(())
+            });
+            match known {
+                Some(()) => self.known += 1,
                 None => self.rows.push(r),
             }
         }
+        self.rows.sort_unstable();
     }
 
     /// The cell a value of the file becomes, looking like the ones above it.
@@ -513,6 +521,9 @@ mod tests {
             "Shop,Paid\nTea,€5\nTea,€5\nTea,$5\n",
         );
         assert_eq!(rows[3..], ["Tea|€5.00"]);
+        // A plain amount takes what is left, wherever it is in the file.
+        let rows = added("Shop|Paid\nTea|$5\nTea|€5", "Shop,Paid\nTea,5\nTea,$5\n");
+        assert_eq!(rows.len(), 3);
     }
 
     #[test]

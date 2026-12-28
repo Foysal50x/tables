@@ -201,7 +201,7 @@ impl App {
         let place = (h.old.as_ref()).and_then(|(old, _)| rules.iter().position(|r| r == old));
         // An agent or the shared folder may have moved the cells or changed the rule since.
         let revision = self.doc().revision;
-        let made = self.made_rule(h).and_then(|rule| match place {
+        let made = match place {
             None if h.old.is_some() => {
                 Err("This rule has changed. Close this and open the rule again.".into())
             }
@@ -211,8 +211,8 @@ impl App {
             None if rules.len() >= RULE_LIMIT => Err(format!(
                 "A sheet can have {RULE_LIMIT} rules. Remove one first."
             )),
-            _ => Ok(rule),
-        });
+            _ => self.made_rule(h),
+        };
         match (made, place) {
             (Err(why), _) => {
                 if let Some(h) = &mut self.highlighting {
