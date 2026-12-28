@@ -1779,6 +1779,59 @@ mod find {
     }
 
     #[test]
+    fn a_half_typed_entry_is_finished_before_replacing() {
+        for button in ["replace-one", "replace-all"] {
+            let mut w = finding("tea\nx\n", "tea");
+            w.click("find-with");
+            w.keys("chai");
+            w.click_cell("A1");
+            w.keys("tea cake");
+            w.click(button);
+            assert!(w.rt.state.editing.is_none());
+            assert_eq!(w.input("A1"), "chai cake", "{button}");
+            w.click_cell("C3");
+            assert_eq!(w.input("A1"), "chai cake", "{button}");
+        }
+    }
+
+    #[test]
+    fn text_does_not_become_a_formula_with_formulas_on_either() {
+        let mut w = finding("x=1+1\n", "x");
+        w.click("find-formulas");
+        w.click("replace-all");
+        assert_eq!(w.shown("A1"), "=1+1");
+    }
+
+    #[test]
+    fn replace_goes_past_a_result_it_cannot_change() {
+        let mut w = finding("=\"tea\"\ntea\n", "tea");
+        w.click("replace-one");
+        assert_eq!(w.selected(), "A2");
+        assert!(w.status().contains("Formulas"));
+        w.click("replace-one");
+        assert_eq!((w.input("A1"), w.input("A2")), ("=\"tea\"", ""));
+    }
+
+    #[test]
+    fn what_was_replaced_is_said_only_on_its_sheet() {
+        let mut w = Window::blank();
+        w.click("sheet-add");
+        w.keys("tea\n");
+        w.cmd('f');
+        w.keys("tea");
+        w.click("replace-all");
+        assert_eq!(w.status(), "Replaced in 1 cell");
+        w.press(
+            Key::PageUp,
+            Mods {
+                ctrl: true,
+                ..Mods::NONE
+            },
+        );
+        assert_eq!(w.status(), "No matches");
+    }
+
+    #[test]
     fn matches_are_visited_row_by_row_and_round_again() {
         let mut w = finding("x\ttea\nTea\t5\nx\tSteak\n", "TEA");
         assert_eq!(w.status(), "3 matches");

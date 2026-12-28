@@ -6,6 +6,7 @@ use crate::app::App;
 use crate::edit::tidy;
 use crate::engine::{Format, Pos};
 use crate::grid;
+use crate::store::SheetId;
 use crate::theme::{Theme, font, icons};
 use crate::ui;
 
@@ -24,10 +25,13 @@ pub struct Finder {
     note: Option<Note>,
 }
 
+type About = (String, u64, SheetId, String);
+
 struct Note {
     text: String,
-    /// The table, its revision and the query it is about. It goes once any of them changes.
-    about: (String, u64, String),
+    /// The table, its revision, the sheet and the query it is about. It goes once any of them
+    /// changes.
+    about: About,
 }
 
 /// Where `needle` is in `text`, whatever the case, as byte ranges that don't overlap.
@@ -160,7 +164,7 @@ impl App {
         }
         let new = replaced(&cell.input, &f.query.text, &f.with.text)?;
         // Text doesn't turn into a formula because its start was taken away.
-        if !f.typed && cell.style.format != Format::Text && new.starts_with('=') {
+        if cell.style.format != Format::Text && new.starts_with('=') {
             return Some(format!("'{new}"));
         }
         Some(new)
@@ -168,11 +172,15 @@ impl App {
 
     /// Replaces in the selected cell if it is a match, then goes to the next one.
     pub fn replace_one(&mut self, tx: &mut Tx) {
+        // An entry still being typed would land on top of the replacement.
+        self.commit(tx);
         let at = self.sel().active;
         if self.is_hit(at) {
             match self.replacement(at) {
                 Some(new) => self.change(tx, |s| s.enter(at, &new)),
                 None => {
+                    // Goes on, so the matches after it can be reached.
+                    self.find_next(false, tx);
                     self.note(UNCHANGEABLE.into(), tx);
                     return;
                 }
@@ -183,6 +191,7 @@ impl App {
 
     /// Replaces in every match, as one undoable change.
     pub fn replace_all(&mut self, tx: &mut Tx) {
+        self.commit(tx);
         let hits = self.hits();
         if hits.is_empty() {
             return;
@@ -212,9 +221,14 @@ impl App {
         self.finder.note = Some(Note { text, about });
     }
 
-    fn noted_about(&self) -> (String, u64, String) {
+    fn noted_about(&self) -> About {
         let doc = self.doc();
-        (doc.id.clone(), doc.revision, self.finder.query.text.clone())
+        (
+            doc.id.clone(),
+            doc.revision,
+            doc.sheet().id,
+            self.finder.query.text.clone(),
+        )
     }
 
     /// How many matches there are, or what the last replacement did.
@@ -247,7 +261,7 @@ impl App {
     }
 }
 
-const UNCHANGEABLE: &str = "Shows a result. Turn on Formulas to change it";
+const UNCHANGEABLE: &str = "Skipped a result. Turn on Formulas to change it";
 
 /// The bar under the formula bar.
 pub fn bar(app: &App, t: &Theme, hair: f32) -> rune::El {
