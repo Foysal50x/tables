@@ -1738,7 +1738,151 @@ fn measure() {
             calc.run(&five, 46_000.0)
         });
     }
+    let mut w = Window::blank();
+    let rows: Vec<String> = (0..10_000)
+        .map(|r| format!("tea {r}\t{r}\t$5\tx"))
+        .collect();
+    w.rt.paste(rows.join("\n"));
+    w.frames(2);
+    w.cmd('f');
+    w.keys("5");
+    time("find in 40,000 cells", &mut || {
+        std::hint::black_box(w.rt.state.hits());
+    });
     time("open the app on its samples", &mut || {
         std::hint::black_box(App::with(Prefs::memory()));
     });
+}
+
+mod find {
+    use super::*;
+
+    const SHIFT: Mods = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+
+    fn finding(cells: &str, query: &str) -> Window {
+        let mut w = Window::blank();
+        w.keys(cells);
+        w.click_cell("A1");
+        w.cmd('f');
+        w.keys(query);
+        w.frames(2);
+        w
+    }
+
+    impl Window {
+        fn status(&self) -> String {
+            self.rt.state.find_status()
+        }
+    }
+
+    #[test]
+    fn matches_are_visited_row_by_row_and_round_again() {
+        let mut w = finding("x\ttea\nTea\t5\nx\tSteak\n", "TEA");
+        assert_eq!(w.status(), "3 matches");
+        for hit in ["B1", "A2", "B3"] {
+            assert!(w.rt.find(&format!("hit-{hit}")).is_some(), "{hit}");
+        }
+        assert!(w.rt.find("hit-A1").is_none());
+        for (at, status) in [
+            ("B1", "1 of 3"),
+            ("A2", "2 of 3"),
+            ("B3", "3 of 3"),
+            ("B1", "1 of 3"),
+        ] {
+            w.keys("\n");
+            assert_eq!((w.selected().as_str(), w.status().as_str()), (at, status));
+        }
+        w.press(Key::Enter, SHIFT);
+        assert_eq!(w.selected(), "B3");
+        w.click("find-previous");
+        assert_eq!(w.selected(), "A2");
+        w.cmd('g');
+        assert_eq!(w.selected(), "B3");
+        w.press(Key::Escape, Mods::NONE);
+        w.frames(2);
+        assert!(w.rt.find("find-bar").is_none() && w.rt.find("hit-B1").is_none());
+        // The keyboard is the grid's again.
+        w.keys("z\n");
+        assert_eq!(w.input("B3"), "z");
+    }
+
+    #[test]
+    fn what_cells_show_and_what_was_typed_are_searched_apart() {
+        let mut w = finding("$1200\n=A1*2\n", "2,400");
+        assert_eq!(w.status(), "1 match");
+        w.click("find-formulas");
+        assert_eq!(w.status(), "No matches");
+        w.click("find-query");
+        w.cmd('a');
+        w.keys("a1");
+        assert_eq!(w.status(), "1 match");
+    }
+
+    #[test]
+    fn replace_all_is_one_undo_step_and_leaves_results_alone() {
+        let mut w = finding("tea\nTea cake\n=A1&\" pot\"\ncoffee\n", "tea");
+        w.click("find-with");
+        w.keys("chai");
+        w.click("replace-all");
+        assert_eq!((w.input("A1"), w.input("A2")), ("chai", "chai cake"));
+        assert_eq!(w.input("A3"), "=A1&\" pot\"");
+        assert_eq!(w.status(), "Replaced in 2 cells. 1 shows a result");
+        w.press(Key::Escape, Mods::NONE);
+        w.cmd('z');
+        assert_eq!((w.input("A1"), w.input("A2")), ("tea", "Tea cake"));
+        w.cmd('f');
+        assert_eq!(w.status(), "1 of 3");
+    }
+
+    #[test]
+    fn replacing_one_at_a_time_moves_on() {
+        let mut w = finding("tea\nx\ntea\n", "tea");
+        w.click("find-with");
+        w.keys("a\n");
+        assert_eq!((w.input("A1"), w.input("A3")), ("a", "tea"));
+        assert_eq!(w.selected(), "A3");
+        w.keys("\n");
+        assert_eq!((w.input("A3"), w.status().as_str()), ("a", "No matches"));
+    }
+
+    #[test]
+    fn formulas_change_only_when_asked_and_are_tidied() {
+        let mut w = finding("1\n2\n=SUM(A1:A1)\n", "a1)");
+        w.click("find-with");
+        w.keys("a2)");
+        w.click("replace-all");
+        assert_eq!(w.input("A3"), "=SUM(A1:A1)");
+        w.click("find-formulas");
+        w.click("replace-all");
+        assert_eq!((w.input("A3"), w.shown("A3")), ("=SUM(A1:A2)", "3".into()));
+    }
+
+    #[test]
+    fn text_does_not_become_a_formula() {
+        let mut w = finding("x=1+1\n", "x");
+        w.click("replace-all");
+        assert_eq!((w.input("A1"), w.shown("A1")), ("'=1+1", "=1+1".into()));
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_replaced_says_so() {
+        let mut w = finding("=\"tea\"\n", "tea");
+        w.click("replace-one");
+        assert_eq!(w.input("A1"), "=\"tea\"");
+        assert!(w.status().contains("Formulas"));
+    }
+
+    #[test]
+    fn opening_find_keeps_what_was_being_typed() {
+        let mut w = Window::blank();
+        w.keys("half");
+        w.cmd('f');
+        assert_eq!(w.input("A1"), "half");
+        w.keys("x");
+        assert_eq!(w.rt.state.finder.query.text, "x");
+        assert_eq!(w.input("A1"), "half");
+    }
 }

@@ -10,6 +10,7 @@ use rune_kit::headless::TabDragState;
 
 use crate::edit::{Editing, Place};
 use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, date};
+use crate::find::Finder;
 use crate::grid::{self, Band};
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
@@ -72,6 +73,7 @@ pub struct App {
     pub sheet_name: TextEdit,
     pub tab_drag: TabDragState,
     pub search: TextEdit,
+    pub finder: Finder,
     pub sidebar: bool,
     pub popover: Option<Popover>,
     /// A context menu on platforms without native ones.
@@ -152,6 +154,7 @@ impl App {
             sheet_name: TextEdit::new(""),
             tab_drag: TabDragState::default(),
             search: TextEdit::new(""),
+            finder: Finder::default(),
             sidebar: true,
             popover: None,
             menu: None,

@@ -10,6 +10,7 @@ mod app;
 mod connect;
 mod edit;
 mod engine;
+mod find;
 mod grid;
 #[cfg(unix)]
 mod mcp;
@@ -92,6 +93,9 @@ fn menus() -> Vec<MenuItem<App>> {
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
         item!("File", "Connect Claude or ChatGPT…", "agents"),
+        item!("Edit", "Find and Replace…", "find", "cmd+f"),
+        item!("Edit", "Find Next", "find-next", "cmd+g"),
+        item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
         item!("Format", "Bold", "bold", "cmd+b"),
         item!("Format", "Italic", "italic", "cmd+i"),
         MenuItem::separator().menu("Format"),

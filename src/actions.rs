@@ -76,6 +76,9 @@ impl App {
                 (']' | '}', true) => "sheet-next",
                 ('[' | '{', true) => "sheet-previous",
                 ('\\', _) => "sidebar",
+                ('f', false) => "find",
+                ('g', false) => "find-next",
+                ('g', true) => "find-previous",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -118,6 +121,7 @@ impl App {
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
+            Key::Escape if self.clip.is_none() && self.finder.open => self.close_find(tx),
             Key::Escape => self.clip = None,
             _ => return false,
         }
@@ -172,6 +176,15 @@ impl App {
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
             "new" => self.new_doc("", vec![NamedSheet::first(Default::default())], tx),
+            "find" => self.open_find(tx),
+            // Before there is anything to look for, these ask for it.
+            "find-next" | "find-previous" => {
+                if self.finder.open && !self.finder.query.text.is_empty() {
+                    self.find_next(id == "find-previous", tx);
+                } else {
+                    self.open_find(tx);
+                }
+            }
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
             "paste" => tx.request_paste(),
@@ -677,7 +690,10 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = PopupMenu::new()
         .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
         .separator();
-    let m = add_sorts(m, app).separator();
+    let m = add_sorts(m, app)
+        .separator()
+        .item(PopupItem::new("find", "Find and Replace…"))
+        .separator();
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
