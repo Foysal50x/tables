@@ -445,6 +445,14 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                         .fill(t.fill(tint)),
                 );
             }
+            if !cell.input.is_empty() && app.is_hit(*p) {
+                out.push(
+                    el().key(format!("hit-{p}"))
+                        .absolute(x, y)
+                        .size(w - hair, ROW_H - hair)
+                        .fill(t.found()),
+                );
+            }
             if !cell.input.is_empty() && editing != Some(*p) {
                 texts.push(cell_text(app, t, *p, x, y, w));
             }

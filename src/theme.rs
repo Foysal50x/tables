@@ -163,6 +163,11 @@ impl Theme {
         })
     }
 
+    /// Over a cell that has what is being looked for.
+    pub fn found(&self) -> Color {
+        Color::srgb(0xFF_CC00).alpha(if self.dark { 0.32 } else { 0.38 })
+    }
+
     /// The outline of the nth reference in a formula being edited.
     pub fn reference(&self, n: usize) -> Color {
         const CYCLE: [Tint; 6] = [
@@ -232,6 +237,7 @@ pub mod icons {
         SUM r#"<path d="M14.5 6V4h-9l5 6-5 6h9v-2"/>"#;
         MORE r#"<circle cx="10" cy="10" r="7"/><path stroke-width="1.8" d="M6.9 10h.01M10 10h.01M13.1 10h.01"/>"#;
         CHEVRON r#"<path d="M6.5 8.25L10 11.75l3.5-3.5"/>"#;
+        UP r#"<path d="M6.5 11.75L10 8.25l3.5 3.5"/>"#;
         LETTER r#"<path d="M5.5 12.5L10 2.5l4.5 10M7 9.25h6"/>"#;
         BUCKET r#"<path d="M9 3.5l6.5 6.5-5.4 5.4a1.5 1.5 0 0 1-2.1 0l-4.4-4.4a1.5 1.5 0 0 1 0-2.1zM3.4 10h12M7 1.75L9 3.5"/><path d="M17.25 13.25s1.25 1.5 1.25 2.4a1.25 1.25 0 0 1-2.5 0c0-.9 1.25-2.4 1.25-2.4z"/>"#;
         TRASH r#"<path d="M3.5 5.5h13M7.5 5.5V4.5a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v1M5 5.5l.75 9.6a1.5 1.5 0 0 0 1.5 1.4h5.5a1.5 1.5 0 0 0 1.5-1.4L15 5.5M8 8.5v5M10 8.5v5M12 8.5v5"/>"#;

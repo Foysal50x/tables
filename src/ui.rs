@@ -11,6 +11,7 @@ use crate::actions;
 use crate::app::{App, Popover, now_ms, now_serial};
 use crate::edit::Place;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
+use crate::find;
 use crate::grid;
 use crate::sheets;
 use crate::store::{self, Doc};
@@ -48,6 +49,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(t.bg)
         .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
         .child(formula_bar(app, &t, hair))
+        .children(app.finder.open.then(|| find::bar(app, &t, hair)))
         .child(grid::view(app, &t, &kit, hair))
         .child(sheets::strip(app, &t, hair));
     let mut root = row()
