@@ -8,7 +8,7 @@ use super::highlight::Same;
 use super::import;
 use super::refs::{Gone, MAX_COLS, Pos, Rect, Splice};
 use super::sheet::{Cell, Results, Sheet};
-use super::value::{self, Currencies, ErrorKind, Format, Money, Value};
+use super::value::{self, Currencies, Format, Value};
 
 /// The most columns one is split into. The last keeps what is left.
 pub const PART_LIMIT: usize = 20;
@@ -102,7 +102,8 @@ pub fn trim(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
 }
 
 /// Finds the rows of `range` that have the same in its columns as a row before them. The kept
-/// heading row, empty rows and a total at the end are left out.
+/// heading row, empty rows and a total at the end are left out. An amount that names no currency
+/// is in the one that its equals name, unless they name several.
 pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
     let first = range.min.row.max(u32::from(sheet.header));
     let cols = range.min.col..=range.max.col;
@@ -110,9 +111,7 @@ pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
     if cols.clone().any(|c| sheet.closes(Pos::new(c, last))) {
         last = last.saturating_sub(1);
     }
-    let mut seen: HashMap<Vec<Option<Same>>, Vec<(u32, Currencies)>> = HashMap::new();
-    let mut gone = Vec::new();
-    let mut samples = Vec::new();
+    let mut alike: HashMap<Vec<Option<Same>>, Vec<(u32, Currencies)>> = HashMap::new();
     for row in first..=last {
         let values = || {
             cols.clone()
@@ -129,28 +128,39 @@ pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
         let money: Vec<_> = (cols.clone())
             .map(|c| results.money(Pos::new(c, row)))
             .collect();
-        let kept = seen.entry(key).or_default();
-        let Some((like, its)) = kept.iter_mut().find(|(_, m)| Money::may_match(m, &money)) else {
-            kept.push((row, money));
-            continue;
-        };
-        // Once 5 has stood for $5, it can't stand for €5 as well.
-        for (its, new) in its.iter_mut().zip(money) {
-            *its = its.or(new);
+        alike.entry(key).or_default().push((row, money));
+    }
+
+    let mut found = Vec::new();
+    for mut rows in alike.into_values() {
+        for i in 0..rows[0].1.len() {
+            let mut named = rows.iter().filter_map(|(_, money)| money[i]);
+            let one = named.next();
+            if named.all(|money| Some(money) == one) {
+                rows.iter_mut().for_each(|(_, money)| money[i] = one);
+            }
         }
-        if samples.len() < SAMPLES {
-            let shown = cols
-                .clone()
-                .map(|c| results.display(sheet, Pos::new(c, row)));
+        let mut seen = HashMap::new();
+        for (row, money) in rows {
+            let like = *seen.entry(money).or_insert(row);
+            if like != row {
+                found.push((row, like));
+            }
+        }
+    }
+    found.sort_unstable();
+    let samples = (found.iter().take(SAMPLES))
+        .map(|(row, like)| {
+            let shown = (cols.clone()).map(|c| results.display(sheet, Pos::new(c, *row)));
             let shown: Vec<String> = shown.filter(|s| !s.is_empty()).take(6).collect();
-            samples.push(Sample {
+            Sample {
                 at: format!("Row {}", row + 1),
                 before: shown.join(", "),
-                after: format!("Same as row {}", *like + 1),
-            });
-        }
-        gone.push(row);
-    }
+                after: format!("Same as row {}", like + 1),
+            }
+        })
+        .collect();
+    let gone: Vec<u32> = found.into_iter().map(|(row, _)| row).collect();
     Plan {
         count: gone.len(),
         samples,
@@ -303,19 +313,17 @@ impl Split {
     }
 }
 
-/// How many of a table's formulas read a row that is gone from the sheet `on` and would show
-/// #REF!. Ones that show it now, or go too, don't count.
+/// How many of a table's formulas have a reference with nothing left of it once rows are gone from
+/// the sheet `on`, so that it turns into #REF!. Formulas that go too don't count.
 pub fn broken<'a>(
     sheets: impl Iterator<Item = (&'a str, &'a Sheet)>,
     on: &str,
     gone: &Gone,
 ) -> usize {
-    let bad = ErrorKind::Ref.text();
     let in_sheet = |(name, sheet): (&str, &Sheet)| {
         let is_on = name == on;
         (sheet.cells().iter())
             .filter(|(p, c)| c.is_formula() && !(is_on && gone.moved(p.row).is_none()))
-            .filter(|(_, c)| !c.input.contains(bad))
             .filter(|(_, c)| {
                 (super::parse::references(&c.input).iter()).any(|(r, _)| {
                     let reads = if is_on { r.is_within(on) } else { r.names(on) };
@@ -504,5 +512,29 @@ mod tests {
         }
         s.remove_rows(&gone);
         assert_eq!(s.cells(), slow.cells());
+    }
+
+    #[test]
+    fn a_currency_on_text_doesnt_tell_rows_apart() {
+        let mut s = sheet(&[&["Tea"], &["Tea"]]);
+        for (r, code) in ["Currency", "Currency EUR"].into_iter().enumerate() {
+            let p = Pos::new(0, r as u32);
+            let format = Format::try_from(code.to_string()).unwrap();
+            let style = Style {
+                format,
+                ..Style::default()
+            };
+            s.put(
+                p,
+                Cell {
+                    input: "Tea".into(),
+                    style,
+                },
+            );
+        }
+        let mut calc = Calc::default();
+        calc.run(&[("", &s)], 0.0);
+        let all = Rect::new(Pos::new(0, 0), Pos::new(0, 1));
+        assert_eq!(repeats(&s, calc.on(0), all).count, 1);
     }
 }

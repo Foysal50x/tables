@@ -219,7 +219,10 @@ fn matches(rule: &Rule, sheet: &Sheet, results: &Results, now: f64, cols: u32) -
             let mut places: HashMap<Same, Vec<(Pos, Option<Money>)>> = HashMap::new();
             for (p, c) in cells {
                 if let Some(same) = Same::of(&c.value) {
-                    places.entry(same).or_default().push((*p, c.format.money()));
+                    places
+                        .entry(same)
+                        .or_default()
+                        .push((*p, results.money(*p)));
                 }
             }
             let mut twice = Vec::new();

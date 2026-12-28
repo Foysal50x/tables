@@ -2687,10 +2687,14 @@ mod highlighting {
     fn a_rule_isnt_saved_for_cells_that_moved_meanwhile() {
         let mut w = budget();
         w.run("highlight");
-        w.keys("10");
+        w.keys("1o");
         insert_column(&mut w);
         w.click("rule-save");
+        // Putting the limit right doesn't stand for having seen that the table changed.
         assert!(w.rt.state.highlighting.is_some());
+        w.press(Key::Backspace, Mods::NONE);
+        w.keys("0");
+        assert!(w.rt.state.sheet().rules().is_empty());
         assert!(w.rt.state.sheet().rules().is_empty());
         w.click("rule-close");
         w.click_cell("B2");
@@ -2918,11 +2922,18 @@ mod cleaning {
 
     #[test]
     fn amounts_in_two_currencies_are_no_repeat() {
-        let mut w = pasted("Tea\t$5\nTea\t€5\nTea\t5");
+        // Nobody can say which of the two the plain 5 is, so it stays. The plain 7 is dollars.
+        let mut w = pasted("Tea\t5\nTea\t$5\nTea\t€5\nTea\t$5\nMilk\t$7\nMilk\t7");
         w.run("clean");
         importing::choose(&mut w, "clean-job", "1");
         w.click("clean-go");
-        assert_eq!((w.input("B2"), w.input("B3")), ("€5", ""));
+        // Doing it again finds nothing more.
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        assert!(w.rt.find("clean-sample-0").is_none());
+        w.click("clean-cancel");
+        let left = ["B1", "B2", "B3", "B4", "B5"].map(|n| w.input(n));
+        assert_eq!(left, ["5", "$5", "€5", "$7", ""]);
     }
 
     #[test]
