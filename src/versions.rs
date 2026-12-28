@@ -165,9 +165,10 @@ fn read(prefs: &Prefs, id: &str, stamp: Stamp) -> Option<Saved> {
 
 /// Whether a table that has been open `since` needs another version.
 pub fn is_due(prefs: &Prefs, id: &str, now: i64, since: i64) -> bool {
-    // A clock set back makes one due too, or none would be until it catches up.
-    (list(prefs, id).first())
-        .is_none_or(|last| last.kept < since || !(0..EVERY_MS).contains(&(now - last.kept)))
+    // Versions and openings from before the clock was set back lie ahead of it, and say nothing
+    // about how long ago the last one was.
+    let last = (list(prefs, id).into_iter()).find(|s| s.kept <= now);
+    last.is_none_or(|last| now - last.kept >= EVERY_MS || (last.kept < since && since <= now))
 }
 
 /// Keeps the text of a table that is about to be replaced.
@@ -188,12 +189,16 @@ fn keep_within(prefs: &mut Prefs, id: &str, text: &str, modified: i64, now: i64,
         },
         text,
     );
-    // Past a day, the last version of each day is enough.
-    let own = all(prefs, Some(id));
-    for pair in own.windows(2) {
-        let (a, b) = (pair[0].stamp.kept, pair[1].stamp.kept);
-        if now - a > DAY_MS && a.div_euclid(DAY_MS) == b.div_euclid(DAY_MS) {
-            discard(prefs, id, pair[0].stamp);
+    // Past a day, the last version of each day is enough. This goes for every table, or old
+    // versions of one would push out recent ones of another below.
+    let mut before = BTreeMap::<String, Stamp>::new();
+    for k in all(prefs, None) {
+        let day = |s: Stamp| s.kept.div_euclid(DAY_MS);
+        if let Some(a) = before.insert(k.id.clone(), k.stamp)
+            && now - a.kept > DAY_MS
+            && day(a) == day(k.stamp)
+        {
+            discard(prefs, &k.id, a);
         }
     }
     // The table whose versions take the most room gives up its oldest, so that a big one can't
@@ -461,7 +466,12 @@ mod tests {
             assert!(!due(p, 109, 90));
             assert!(due(p, 110, 90));
             assert!(due(p, 102, 101), "opened since");
-            assert!(due(p, 50, 40), "the clock went back");
+            // The clock went back, before what is kept and the opening. One version, then the
+            // usual wait.
+            assert!(due(p, 50, 90));
+            keep(p, "a", "x", 0, 50 * MINUTE);
+            assert!(!due(p, 51, 90) && !due(p, 59, 90));
+            assert!(due(p, 60, 90));
         });
     }
 
@@ -473,6 +483,21 @@ mod tests {
                 keep(p, "a", "x", at, at * hour);
             }
             assert_eq!(kept(p, "a"), [72, 71, 47, 23].map(|h| h * hour));
+        });
+    }
+
+    #[test]
+    fn old_versions_of_one_table_do_not_push_out_recent_ones_of_another() {
+        both("others", |p| {
+            let text = |n: usize| "x".repeat(n);
+            for at in 1..4 {
+                keep_within(p, "a", &text(10), at, at, 100);
+            }
+            let now = 3 * DAY_MS;
+            keep_within(p, "b", &text(60), 0, now, 100);
+            keep_within(p, "b", &text(30), 0, now + 1, 100);
+            assert_eq!(kept(p, "a"), [3]);
+            assert_eq!(kept(p, "b"), [now + 1, now]);
         });
     }
 
