@@ -6,9 +6,10 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use crate::app::App;
 use crate::engine::functions::{COMMON, FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
-use crate::engine::refs::Reference;
+use crate::engine::refs::{Reference, quoted};
 use crate::engine::{Pos, Rect};
 use crate::grid;
+use crate::store::SheetId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -17,6 +18,8 @@ pub enum Place {
 }
 
 pub struct Editing {
+    /// The sheet the cell is on, which may not be the one on screen while pointing at cells.
+    pub sheet: SheetId,
     pub pos: Pos,
     pub place: Place,
     /// Started by typing over the cell, so arrow keys finish the entry instead of moving the
@@ -51,6 +54,7 @@ impl App {
         self.input.set_caret(end);
         self.doc_mut().sheet_mut().sel = crate::store::Selection::cell(pos);
         self.editing = Some(Editing {
+            sheet: self.doc().sheet().id,
             pos,
             place,
             fresh: typed.is_some(),
@@ -63,10 +67,16 @@ impl App {
         tx.instant();
     }
 
+    /// The entry being typed, when its cell is on the sheet on screen.
+    pub fn editing_here(&self) -> Option<&Editing> {
+        (self.editing.as_ref()).filter(|e| e.sheet == self.doc().sheet().id)
+    }
+
     /// Keeps what was typed. Without an edit in progress, does nothing.
     pub fn commit(&mut self, tx: &mut Tx) {
         let Some(e) = self.editing.take() else { return };
-        let text = tidy(&self.input.text);
+        self.look_back(e.sheet, tx);
+        let text = tidy(&self.input.text, &self.doc().names());
         if text != self.sheet().input(e.pos) {
             self.change(tx, |s| s.enter(e.pos, &text));
         }
@@ -75,7 +85,9 @@ impl App {
     }
 
     pub fn cancel_edit(&mut self, tx: &mut Tx) {
-        self.editing = None;
+        if let Some(e) = self.editing.take() {
+            self.look_back(e.sheet, tx);
+        }
         tx.blur();
         tx.instant();
     }
@@ -105,13 +117,19 @@ impl App {
 
     /// Writes the cells from `a` to `b` at the caret, over the ones last pointed at.
     pub fn point_at(&mut self, a: Pos, b: Pos, tx: &mut Tx) {
+        let away = self.editing_here().is_none();
+        let shown = self.doc().sheet().name.clone();
         let Some(e) = &mut self.editing else { return };
         let caret = self.input.range().1;
         let start = match &e.pointed {
             Some((start, s)) if caret == start + s.len() => *start,
             _ => caret,
         };
-        let text = Rect::new(a, b).to_string();
+        let mut text = Rect::new(a, b).to_string();
+        // After a colon it ends a range, whose start names the sheet.
+        if away && !self.input.text[..start].ends_with(':') {
+            text = format!("{}!{text}", quoted(&shown));
+        }
         self.input.set_selection(start, caret);
         self.input.insert(&text);
         e.pointed = Some((start, text));
@@ -124,8 +142,14 @@ impl App {
         if self.editing.is_none() || !self.input.text.starts_with('=') {
             return Vec::new();
         }
-        let word = word_before(&self.input.text[..self.caret()]).to_ascii_uppercase();
+        let head = &self.input.text[..self.caret()];
+        let word = word_before(head);
+        // After `Income!` and `A:` comes a cell, and quotes hold a sheet's name or text.
+        let is_cell = head[..head.len() - word.len()].ends_with(['!', ':']);
+        let word = word.to_ascii_uppercase();
         if word.is_empty()
+            || is_cell
+            || in_quotes(head)
             || !word.starts_with(|c: char| c.is_ascii_alphabetic())
             || self.input.text[self.caret()..].starts_with('(')
         {
@@ -254,8 +278,11 @@ impl App {
                 r.start.row.is_some_and(|a| a.abs),
             )
         };
-        let (col, row) = next(abs(&r).0, abs(&r).1);
-        for corner in [Some(&mut r.start), r.end.as_mut()].into_iter().flatten() {
+        let (col, row) = next(abs(&r.cells).0, abs(&r.cells).1);
+        for corner in [Some(&mut r.cells.start), r.cells.end.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             if let Some(a) = &mut corner.col {
                 a.abs = col;
             }
@@ -268,6 +295,19 @@ impl App {
     }
 }
 
+/// Whether text ends inside quotes, single or double.
+fn in_quotes(text: &str) -> bool {
+    let mut open = None;
+    for c in text.chars().filter(|c| matches!(c, '"' | '\'')) {
+        open = match open {
+            None => Some(c),
+            Some(q) if q == c => None,
+            q => q,
+        };
+    }
+    open.is_some()
+}
+
 fn word_before(text: &str) -> &str {
     let start = text
         .char_indices()
@@ -278,8 +318,9 @@ fn word_before(text: &str) -> &str {
     &text[start..]
 }
 
-/// Capitalizes a formula's names and references, and closes parentheses left open at its end.
-pub fn tidy(input: &str) -> String {
+/// Capitalizes a formula's names and references, writes the names of `sheets` as they are, and
+/// closes parentheses left open at the formula's end.
+pub fn tidy(input: &str, sheets: &[&str]) -> String {
     let Some(body) = input.strip_prefix('=').filter(|b| !b.trim().is_empty()) else {
         return input.into();
     };
@@ -294,7 +335,11 @@ pub fn tidy(input: &str) -> String {
         out.push_str(&body[last..t.span.start]);
         last = t.span.end;
         match &t.tok {
-            Tok::Ref(r) => out.push_str(&r.to_string()),
+            Tok::Ref(r) => {
+                let known = sheets.iter().find(|name| r.names(name));
+                let r = known.map_or_else(|| r.clone(), |name| r.on(Some(name)));
+                out.push_str(&r.to_string());
+            }
             Tok::Name(n) => out.push_str(n),
             _ => out.push_str(&body[t.span]),
         }
@@ -315,6 +360,10 @@ mod tests {
 
     #[test]
     fn finished_formulas_are_tidied() {
+        let tidy = |input| tidy(input, &["Income", "Bob’s", "Q1"]);
+        assert_eq!(tidy("=income!b2+q1!a1:a3"), "=Income!B2+'Q1'!A1:A3");
+        assert_eq!(tidy("='BOB’S'!$a1"), "='Bob’s'!$A1");
+        assert_eq!(tidy("=gone!a1&\"income!a1\""), "=gone!A1&\"income!a1\"");
         assert_eq!(tidy("=sum(a1:b2"), "=SUM(A1:B2)");
         assert_eq!(
             tidy("=if(a1>1, \"yes (ok\", round(b$2"),

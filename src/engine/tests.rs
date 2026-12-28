@@ -23,10 +23,10 @@ fn sheet(cells: &[(&str, &str)]) -> Sheet {
     s
 }
 
-fn calc(s: &Sheet) -> Calc {
+fn calc(s: &Sheet) -> Results {
     let mut c = Calc::default();
-    c.run(s, now());
-    c
+    c.run(&[("Sheet 1", s)], now());
+    c.on(0).clone()
 }
 
 fn shown(s: &Sheet, p: &str) -> String {
@@ -450,7 +450,7 @@ fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
     s.header = true;
     let region = s.sort_region(pos("B3")).unwrap();
     assert_eq!(region, rect("A2:C4"));
-    s.sort(region, 1, false, calc(&s).values());
+    s.sort("Sheet 1", region, 1, false, calc(&s).values());
     let col = |c: &str| {
         (2..=5)
             .map(|r| shown(&s, &format!("{c}{r}")))
@@ -530,5 +530,179 @@ fn column_names_round_trip() {
     ] {
         assert_eq!(col_name(i), name);
         assert_eq!(refs::col_index(name), Some(i));
+    }
+}
+
+mod several_sheets {
+    use super::*;
+
+    type Book<'a> = &'a [(&'a str, &'a [(&'a str, &'a str)])];
+
+    /// What a cell shows on the first of several sheets.
+    fn first(book: Book, p: &str) -> String {
+        let grids: Vec<Sheet> = book.iter().map(|(_, cells)| sheet(cells)).collect();
+        let named: Vec<(&str, &Sheet)> = (book.iter().zip(&grids))
+            .map(|((name, _), grid)| (*name, grid))
+            .collect();
+        let mut c = Calc::default();
+        c.run(&named, now());
+        c.on(0).display(&grids[0], pos(p))
+    }
+
+    /// What a formula shows beside sheets of income, costs and odd names.
+    fn read(formula: &str) -> String {
+        first(
+            &[
+                ("Summary", &[("A1", formula), ("B2", "own")]),
+                (
+                    "Income",
+                    &[
+                        ("A1", "Name"),
+                        ("B1", "Paid"),
+                        ("A2", "Ann"),
+                        ("B2", "$10"),
+                        ("A3", "Bo"),
+                        ("B3", "$32.50"),
+                        ("C2", "=B2*2"),
+                    ],
+                ),
+                ("Project Costs", &[("C5", "7"), ("C6", "")]),
+                ("Q1", &[("A1", "from Q1")]),
+                ("2026", &[("A1", "from 2026")]),
+                ("Bob's", &[("A1", "from Bob")]),
+                ("হিসাব", &[("A1", "from Bangla")]),
+                ("TRUE", &[("A1", "from TRUE")]),
+            ],
+            "A1",
+        )
+    }
+
+    #[test]
+    fn formulas_read_other_sheets() {
+        let wrong: Vec<_> = [
+            ("=Income!B2", "$10.00"),
+            ("=income!$B$2", "$10.00"),
+            ("=SUM(Income!B2:B100)", "$42.50"),
+            ("=SUM(Income!B:B)", "$42.50"),
+            ("=Income!C2", "$20.00"),
+            ("=Income!B3-Income!B2", "$22.50"),
+            ("='Project Costs'!C5", "7"),
+            ("=Q1!A1", "from Q1"),
+            ("='Q1'!A1", "from Q1"),
+            ("=2026!A1", "from 2026"),
+            ("='Bob''s'!A1", "from Bob"),
+            ("='হিসাব'!A1", "from Bangla"),
+            ("=হিসাব!A1", "from Bangla"),
+            ("='TRUE'!A1", "from TRUE"),
+            ("=Summary!B2", "own"),
+            ("=VLOOKUP(\"Bo\",Income!A:B,2,FALSE)", "$32.50"),
+            ("=XLOOKUP(\"Ann\",Income!A2:A3,Income!B2:B3)", "$10.00"),
+            ("=INDEX(Income!A1:B3,3,1)", "Bo"),
+            ("=SUMIF(Income!A:A,\"Bo\",Income!B:B)", "$32.50"),
+            ("=COUNTIFS(Income!A:A,\"Ann\",Income!B:B,\">5\")", "1"),
+            ("=SUMPRODUCT(Income!B2:B3,Income!B2:B3)", "$1,156.25"),
+            ("=ROW(Income!B7)", "7"),
+            ("=Income!Z9", "0"),
+            ("=Gone!A1", "#REF!"),
+            ("=SUM(1,Gone!A1:A9)", "#REF!"),
+            ("=COUNTIF(Gone!A:A,1)", "#REF!"),
+            ("=IFERROR(Gone!A1,\"none\")", "none"),
+            ("=\"Income!B2\"", "Income!B2"),
+            ("=Income!", "#ERROR!"),
+            ("=''!A1", "#ERROR!"),
+            ("='Income!B2", "#ERROR!"),
+            ("=Income!B2:Income!B3", "#ERROR!"),
+        ]
+        .into_iter()
+        .map(|(f, want)| (f, read(f), want))
+        .filter(|(_, got, want)| got != want)
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn blanks_are_counted_as_far_as_the_longest_sheet() {
+        let long: &[(&str, &str)] = &[("A1", "x"), ("A9", "x")];
+        let got = first(
+            &[
+                ("One", &[("B1", "=COUNTIFS(A:A,\"\",Two!A:A,\"\")")]),
+                ("Two", long),
+            ],
+            "B1",
+        );
+        assert_eq!(got, "7");
+    }
+
+    #[test]
+    fn a_circle_through_other_sheets_is_found() {
+        let circle: Book = &[
+            ("One", &[("A1", "=Two!A1"), ("B1", "=1+1")]),
+            ("Two", &[("A1", "=Three!A1+1")]),
+            ("Three", &[("A1", "=SUM(One!A1:A3)")]),
+        ];
+        assert_eq!(first(circle, "A1"), "#CIRC!");
+        assert_eq!(first(circle, "B1"), "2");
+    }
+
+    #[test]
+    fn a_long_chain_back_and_forth_is_followed() {
+        let rows = 20_000;
+        let (mut one, mut two) = (Sheet::default(), Sheet::default());
+        one.enter(Pos::new(0, 0), "1");
+        for r in 0..rows {
+            let n = r + 1;
+            two.enter(Pos::new(0, r), &format!("=One!A{n}+1"));
+            one.enter(Pos::new(0, n), &format!("=Two!A{n}"));
+        }
+        let mut c = Calc::default();
+        c.run(&[("One", &one), ("Two", &two)], now());
+        let last = c.on(0).value(Pos::new(0, rows));
+        assert_eq!(last, Value::Num(f64::from(rows) + 1.0));
+    }
+
+    #[test]
+    fn names_are_quoted_when_they_could_be_misread() {
+        for (name, written) in [
+            ("Income", "Income"),
+            ("Net_2026", "Net_2026"),
+            ("Quarter1", "Quarter1"),
+            ("Q1", "'Q1'"),
+            ("Jan", "'Jan'"),
+            ("2026", "'2026'"),
+            ("true", "'true'"),
+            ("Project Costs", "'Project Costs'"),
+            ("Bob's", "'Bob''s'"),
+            ("v1.5", "'v1.5'"),
+            ("Été", "'Été'"),
+            ("a!b", "'a!b'"),
+        ] {
+            assert_eq!(refs::quoted(name), written);
+            let input = format!("={written}!$A1:B2");
+            let (link, span) = parse::references(&input).remove(0);
+            assert_eq!((link.sheet.as_deref(), span), (Some(name), 1..input.len()));
+            assert_eq!(format!("={link}"), input);
+        }
+    }
+
+    #[test]
+    fn copies_shift_and_sorts_leave_other_sheets_cells_alone() {
+        assert_eq!(
+            parse::shift_input("=Income!A1+'My Costs'!$B$2", 1, 1),
+            "=Income!B2+'My Costs'!$B$2"
+        );
+        assert_eq!(parse::shift_input("=Income!A1", 0, -1), "=#REF!");
+        assert_eq!(
+            parse::sort_input("=B2*Prices!A5+own!C2", 3, "Own"),
+            "=B5*Prices!A5+'own'!C5"
+        );
+    }
+
+    #[test]
+    fn moved_formulas_go_on_reading_the_same_cells() {
+        let carry = |f: &str| parse::carry_input(f, rect("A1:B2"), (2, 4), "From here", "To");
+        assert_eq!(carry("=$A1+B2"), "=$C5+D6");
+        assert_eq!(carry("=SUM(A1:B2)"), "=SUM(C5:D6)");
+        assert_eq!(carry("=A1:A9+Z1"), "='From here'!A1:A9+'From here'!Z1");
+        assert_eq!(carry("=To!A1+Else!A1"), "=A1+Else!A1");
     }
 }

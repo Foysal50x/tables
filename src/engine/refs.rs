@@ -1,6 +1,7 @@
 //! Cell positions, rectangles, and A1-style references as they appear in formula text.
 
 use std::fmt;
+use std::rc::Rc;
 
 /// The largest sheet a reference may name.
 pub const MAX_ROWS: u32 = 100_000;
@@ -167,6 +168,34 @@ impl Reference {
         })
     }
 
+    /// The same reference `dcol` columns and `drow` rows on, `$` or not, as when the cells it
+    /// names move there.
+    pub fn carried(&self, dcol: i64, drow: i64) -> Option<Self> {
+        let axis = |a: Option<Axis>, d: i64, max: u32| match a {
+            Some(a) => {
+                let at = i64::from(a.at) + d;
+                (0..i64::from(max)).contains(&at).then_some(Some(Axis {
+                    at: at as u32,
+                    abs: a.abs,
+                }))
+            }
+            None => Some(None),
+        };
+        let corner = |c: Corner| {
+            Some(Corner {
+                col: axis(c.col, dcol, MAX_COLS)?,
+                row: axis(c.row, drow, MAX_ROWS)?,
+            })
+        };
+        Some(Self {
+            start: corner(self.start)?,
+            end: match self.end {
+                Some(c) => Some(corner(c)?),
+                None => None,
+            },
+        })
+    }
+
     /// Follows the cells it names as rows or columns are inserted or deleted. `None` when every
     /// cell it named is gone.
     pub fn spliced(&self, edit: Splice) -> Option<Self> {
@@ -209,6 +238,77 @@ impl Reference {
             start: put(self.start, s),
             end: Some(put(end, e)),
         })
+    }
+}
+
+/// A reference and the sheet it reads: `B2`, `Income!B2`, or `'Project Costs'!B2:B9`. Without a
+/// sheet it reads the formula's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub sheet: Option<Rc<str>>,
+    pub cells: Reference,
+}
+
+impl Link {
+    pub fn rect(&self) -> Rect {
+        self.cells.rect()
+    }
+
+    /// Whether it names the sheet `name`. One that names none doesn't.
+    pub fn names(&self, name: &str) -> bool {
+        self.sheet.as_deref().is_some_and(|s| same_name(s, name))
+    }
+
+    /// Whether it reads the sheet `name` from a formula on that sheet.
+    pub fn is_within(&self, name: &str) -> bool {
+        self.sheet.is_none() || self.names(name)
+    }
+
+    /// The same sheet's other cells.
+    pub fn with(&self, cells: Option<Reference>) -> Option<Self> {
+        cells.map(|cells| Self {
+            sheet: self.sheet.clone(),
+            cells,
+        })
+    }
+
+    pub fn on(&self, sheet: Option<&str>) -> Self {
+        Self {
+            sheet: sheet.map(Into::into),
+            cells: self.cells,
+        }
+    }
+}
+
+/// Sheet names match whatever their case.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// A sheet's name as a formula writes it. Quoted unless it is a plain word that can't be taken
+/// for a cell, a column, a number, or TRUE or FALSE.
+pub fn quoted(name: &str) -> String {
+    let word = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !name.starts_with(|c: char| c.is_ascii_digit());
+    let letters = (name.bytes()).take_while(u8::is_ascii_alphabetic).count();
+    let like_cell =
+        (1..=3).contains(&letters) && name[letters..].bytes().all(|b| b.is_ascii_digit());
+    let like_bool = ["TRUE", "FALSE"]
+        .iter()
+        .any(|b| name.eq_ignore_ascii_case(b));
+    if word && !name.is_empty() && !like_cell && !like_bool {
+        name.into()
+    } else {
+        format!("'{}'", name.replace('\'', "''"))
+    }
+}
+
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(sheet) = &self.sheet {
+            write!(f, "{}!", quoted(sheet))?;
+        }
+        write!(f, "{}", self.cells)
     }
 }
 

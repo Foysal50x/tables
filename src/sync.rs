@@ -594,7 +594,8 @@ impl App {
                 && (self.editing.is_some() || self.naming.is_some() || self.is_renaming());
             let stale = self.is_unsaved(id) || saved.get(id) != change.had.as_ref();
             // What is being typed needs its sheet to land in.
-            let typing_in = self.naming.unwrap_or(self.doc().sheet().id);
+            let typing_in = (self.naming.or(self.editing.as_ref().map(|e| e.sheet)))
+                .unwrap_or(self.doc().sheet().id);
             let uproots = match &change.to {
                 To::Remove => true,
                 To::Take(there) | To::KeepBoth(there) => !there.has_sheet(typing_in),

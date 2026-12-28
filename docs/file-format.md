@@ -15,6 +15,10 @@ Each table is one JSON text, kept in the app's saved data and, with a linked fol
 - Sheet IDs are numbers that never change and are not reused while the undo history remembers them. Names are unique, ignoring case.
 - The visible sheet, selections and scroll positions are never saved.
 
+## Formulas
+
+A formula is kept as it was typed, with other sheets by name: `=SUM(Income!B2:B9)`, `='Project Costs'!C5`. The app rewrites the name in every formula when the sheet is renamed. This is not a new form: a table with one sheet can hold such a formula and is still saved the old way. v0.2.0 shows #ERROR! in that cell and keeps its text.
+
 ## Files it refuses
 
 An unknown version, an unknown field, no sheets, two sheets with one ID or name, or a sheet ID above 9223372036854775807. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.

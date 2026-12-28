@@ -721,20 +721,24 @@ fn grid_words(app: &App, d: &Doc, open: bool) -> Vec<String> {
     let cells: Vec<Pos> = (first..sheet.used().1.min(first + 8))
         .map(|r| Pos::new(0, r))
         .collect();
-    // Only the sheet on screen has results; another needs its own only when formulas fill column A.
+    // Only the open table has results; another needs its own only when formulas fill column A.
     let own;
-    let calc = if open && d.active() == 0 {
-        Some(&app.calc)
+    let calc = if open {
+        Some(app.book.on(0))
     } else if cells
         .iter()
         .any(|p| sheet.cell(*p).is_some_and(Cell::is_formula))
     {
         own = {
             let mut c = Calc::default();
-            c.run(sheet, now_serial());
+            // Other sheets matter only when a formula here may read them.
+            let reads_others =
+                (sheet.cells().values()).any(|cell| cell.is_formula() && cell.input.contains('!'));
+            let book = d.book();
+            c.run(if reads_others { &book } else { &book[..1] }, now_serial());
             c
         };
-        Some(&own)
+        Some(own.on(0))
     } else {
         None
     };
@@ -778,7 +782,7 @@ fn when(ms: i64, today: f64) -> String {
 
 fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
     let style = app.style();
-    let computed = app.calc.values().get(&app.sel().active);
+    let computed = app.calc().values().get(&app.sel().active);
     let align = style.align.or(computed.map(|c| match c.value {
         Value::Num(_) => HAlign::Right,
         Value::Bool(_) | Value::Err(_) => HAlign::Center,
@@ -988,7 +992,10 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
     let sel = app.sel();
     let r = sel.rect();
     let sheet = app.sheet();
-    let name = if r.is_single() {
+    // The formula being typed is for this cell, even with another sheet on screen.
+    let name = if let Some(e) = &app.editing {
+        e.pos.to_string()
+    } else if r.is_single() {
         sel.active.to_string()
     } else if r.rows() == sheet.rows() && r.cols() == sheet.cols() {
         "All".into()
@@ -1040,7 +1047,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 }
             })
     };
-    let error = match app.calc.values().get(&sel.active).map(|c| &c.value) {
+    let error = match app.calc().values().get(&sel.active).map(|c| &c.value) {
         Some(Value::Err(e)) if app.editing.is_none() => Some(e.explain()),
         _ => None,
     };
@@ -1099,7 +1106,7 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
     if r.is_single() || app.editing.is_some() {
         return None;
     }
-    let s = app.calc.summary(r);
+    let s = app.calc().summary(r);
     if s.filled < 2 {
         return None;
     }

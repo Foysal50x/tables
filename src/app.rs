@@ -8,8 +8,8 @@ use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
-use crate::edit::Editing;
-use crate::engine::{Calc, Cell, Pos, Rect, Sheet, date};
+use crate::edit::{Editing, Place};
+use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, date};
 use crate::grid::{self, Band};
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
@@ -61,7 +61,8 @@ pub struct App {
     pub docs: Vec<Doc>,
     /// Index into `docs` of the table on screen.
     pub open: usize,
-    pub calc: Calc,
+    /// The results of every sheet of the open table.
+    pub book: Calc,
     pub editing: Option<Editing>,
     /// The text being edited in a cell or the formula bar.
     pub input: TextEdit,
@@ -143,7 +144,7 @@ impl App {
         let mut app = Self {
             docs,
             open: 0,
-            calc: Calc::default(),
+            book: Calc::default(),
             editing: None,
             input: TextEdit::new(""),
             title: TextEdit::new(""),
@@ -199,6 +200,11 @@ impl App {
         &self.doc().sheet().grid
     }
 
+    /// The results of the sheet on screen.
+    pub fn calc(&self) -> &Results {
+        self.book.on(self.doc().active())
+    }
+
     pub fn sel(&self) -> Selection {
         self.doc().sheet().sel
     }
@@ -241,6 +247,10 @@ impl App {
         if self.doc().sheet().id == id {
             return;
         }
+        if self.can_point() {
+            self.look_away(id, tx);
+            return;
+        }
         self.settle(tx);
         self.doc_mut().activate(id);
         self.look();
@@ -248,9 +258,33 @@ impl App {
         tx.blur();
     }
 
+    /// Shows another sheet to point at its cells, leaving the formula open in the formula bar.
+    fn look_away(&mut self, id: SheetId, tx: &mut Tx) {
+        self.keep_scroll();
+        self.doc_mut().activate(id);
+        let editing = self.editing.take();
+        self.look();
+        self.editing = editing;
+        if let Some(e) = &mut self.editing {
+            e.place = Place::Bar;
+        }
+        self.return_to(tx);
+        tx.focus(Place::Bar.key(), false);
+    }
+
+    /// Comes back to the sheet a formula is being typed in.
+    pub fn look_back(&mut self, id: SheetId, tx: &mut Tx) {
+        if self.doc().sheet().id != id {
+            self.keep_scroll();
+            self.doc_mut().activate(id);
+            self.look();
+            self.return_to(tx);
+        }
+    }
+
     pub fn recalc(&mut self) {
-        let sheet = self.sheet().clone();
-        self.calc.run(&sheet, now_serial());
+        let doc = &self.docs[self.open];
+        self.book.run(&doc.book(), now_serial());
     }
 
     /// Runs one undoable change to the sheet on screen.
@@ -262,6 +296,12 @@ impl App {
     pub fn change_at(&mut self, i: usize, k: usize, tx: &mut Tx, f: impl FnOnce(&mut Sheet)) {
         let on = self.docs[i].sheets[k].id;
         self.edit_at(i, on, tx, |doc| f(&mut doc.sheets[k].grid));
+    }
+
+    /// Inserts or deletes rows or columns of a sheet, as one undoable change.
+    pub fn splice_at(&mut self, i: usize, k: usize, edit: Splice, tx: &mut Tx) {
+        let on = self.docs[i].sheets[k].id;
+        self.edit_at(i, on, tx, |doc| doc.splice(k, edit));
     }
 
     /// Runs one undoable change to the whole table at `i`, which then heads the list. Undoing it

@@ -11,7 +11,7 @@ use std::{
 use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{Cell, Pos, Sheet, Style};
+use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
 
@@ -22,7 +22,7 @@ pub type SheetId = u64;
 pub const FIRST: SheetId = 1;
 /// The highest id a sheet can have. Files with a higher one are refused.
 const LAST: SheetId = i64::MAX as SheetId;
-const FIRST_NAME: &str = "Sheet 1";
+pub const FIRST_NAME: &str = "Sheet 1";
 /// How many changes to a table can be undone.
 const UNDO_LIMIT: usize = 200;
 /// The longest a sheet's name can be.
@@ -191,6 +191,47 @@ impl Doc {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_plain(&self) -> bool {
         matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name))
+    }
+
+    /// Every sheet by name, as [`crate::engine::Calc::run`] takes them.
+    pub fn book(&self) -> Vec<(&str, &Sheet)> {
+        (self.sheets.iter())
+            .map(|s| (s.name.as_str(), &s.grid))
+            .collect()
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        self.sheets.iter().map(|s| s.name.as_str()).collect()
+    }
+
+    /// Inserts or deletes rows or columns of sheet `k`. Formulas on every sheet follow the cells
+    /// they name.
+    pub fn splice(&mut self, k: usize, edit: Splice) {
+        self.sheets[k].grid.splice(edit);
+        let name = self.sheets[k].name.clone();
+        self.relink(&name, |r| r.with(r.cells.spliced(edit)));
+    }
+
+    /// Renames sheet `k`, in formulas too.
+    pub fn rename_sheet(&mut self, k: usize, name: String) {
+        let old = std::mem::replace(&mut self.sheets[k].name, name.clone());
+        self.relink(&old, |r| Some(r.on(Some(&name))));
+    }
+
+    /// Deletes sheet `k`. Formulas that read it show #REF!, so a new sheet with its name can't
+    /// take its place unnoticed.
+    pub fn remove_sheet(&mut self, k: usize) {
+        let gone = self.sheets.remove(k);
+        self.relink(&gone.name, |_| None);
+    }
+
+    /// Replaces the references that name a sheet, wherever they are.
+    fn relink(&mut self, name: &str, f: impl Fn(&Link) -> Option<Link>) {
+        for sheet in &mut self.sheets {
+            sheet
+                .grid
+                .rewrite(|r| if r.names(name) { f(r) } else { Some(r.clone()) });
+        }
     }
 
     /// A name for a sheet as it will be kept, or what is wrong with it. `except` may have it now.

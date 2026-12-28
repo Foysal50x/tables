@@ -136,7 +136,7 @@ impl App {
             );
         if sure {
             self.edit_at(self.open, id, tx, |doc| {
-                doc.sheets.remove(k);
+                doc.remove_sheet(k);
             });
         }
     }
@@ -168,8 +168,8 @@ impl App {
         if self.naming == Some(id) || !self.may_have_sheets() {
             return;
         }
-        self.show_sheet(id, tx);
         self.settle(tx);
+        self.show_sheet(id, tx);
         self.sheet_name = TextEdit::new(self.doc().sheet().name.clone());
         self.naming = Some(id);
         tx.focus(NAME_KEY, false);
@@ -190,7 +190,7 @@ impl App {
             doc.position(id),
             doc.check_name(&self.sheet_name.text, Some(id)),
         ) {
-            self.edit_at(self.open, id, tx, |doc| doc.sheets[k].name = name);
+            self.edit_at(self.open, id, tx, |doc| doc.rename_sheet(k, name));
         }
     }
 
