@@ -6,6 +6,7 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+mod clean;
 #[cfg(unix)]
 mod connect;
 mod edit;
@@ -124,6 +125,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Sort Descending", "sort-down"),
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
+        item!("Table", "Clean Up…", "clean"),
         MenuItem::separator().menu("Table"),
         item!("Table", "Rename Sheet", "sheet-rename"),
         item!("Table", "Duplicate Sheet", "sheet-duplicate"),

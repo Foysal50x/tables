@@ -135,7 +135,7 @@ impl App {
     }
 
     /// A column's heading when the sheet has one, or its letter.
-    fn column_name(&self, c: u32) -> String {
+    pub fn column_name(&self, c: u32) -> String {
         let heading = Pos::new(c, 0);
         let shown = self.calc().display(self.sheet(), heading);
         match shown.trim() {
@@ -231,7 +231,7 @@ impl App {
     }
 
     /// What a person calls the cells of a rule.
-    fn range_name(&self, r: Rect) -> String {
+    pub fn range_name(&self, r: Rect) -> String {
         let is_whole = r.max.row + 1 == MAX_ROWS;
         let (first, last) = (r.min.col, r.max.col);
         match (is_whole, r.min.row) {

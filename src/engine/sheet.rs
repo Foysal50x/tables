@@ -13,7 +13,7 @@ use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
 use super::highlight::{RULE_LIMIT, Rule, Rules};
 use super::parse::{self, Expr};
-use super::refs::{Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
+use super::refs::{Gone, Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Money, Value};
 
@@ -461,6 +461,31 @@ impl Sheet {
         } else {
             self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
         }
+        self.grow();
+    }
+
+    /// Removes rows, as deleting them one by one would, in one pass.
+    pub fn remove_rows(&mut self, gone: &Gone) {
+        let old = std::mem::take(Rc::make_mut(&mut self.cells));
+        let cells = (old.into_iter())
+            .filter_map(|(p, mut c)| {
+                let p = Pos::new(p.col, gone.moved(p.row)?);
+                if c.is_formula() {
+                    c.input = parse::rewrite(&c.input, |r| match r.sheet {
+                        None => r.with(r.cells.without(gone)),
+                        Some(_) => Some(r.clone()),
+                    })
+                    .into();
+                }
+                Some((p, c))
+            })
+            .collect();
+        self.cells = Rc::new(cells);
+        if !self.rules.is_empty() {
+            let rules = self.rules.iter().cloned();
+            self.rules = Rc::new(rules.filter_map(|r| r.without(gone)).collect());
+        }
+        self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);
         self.grow();
     }
 

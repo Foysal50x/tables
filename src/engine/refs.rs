@@ -95,6 +95,20 @@ impl Rect {
         Some(r)
     }
 
+    /// Follows its cells as rows are removed, as [`Rect::spliced`] does.
+    pub fn without(&self, gone: &Gone) -> Option<Self> {
+        let is_open = self.max.row + 1 == MAX_ROWS;
+        let (first, last) = if is_open {
+            (gone.before(self.min.row), self.max.row)
+        } else {
+            gone.span(self.min.row, self.max.row)?
+        };
+        Some(Self {
+            min: Pos::new(self.min.col, first),
+            max: Pos::new(self.max.col, last),
+        })
+    }
+
     /// Every position, row by row.
     pub fn iter(&self) -> impl Iterator<Item = Pos> + use<> {
         let r = *self;
@@ -225,6 +239,31 @@ impl Reference {
                 Some(c) => Some(corner(c)?),
                 None => None,
             },
+        })
+    }
+
+    /// Follows the cells it names as rows are removed. `None` when all of them are gone.
+    pub fn without(&self, gone: &Gone) -> Option<Self> {
+        let put = |mut c: Corner, at: u32| {
+            if let Some(a) = &mut c.row {
+                a.at = at;
+            }
+            c
+        };
+        let Some(a) = self.start.row else {
+            return Some(*self);
+        };
+        let Some((end, b)) = self.end.and_then(|end| Some((end, end.row?))) else {
+            return Some(Self {
+                start: put(self.start, gone.moved(a.at)?),
+                end: self.end,
+            });
+        };
+        let (lo, hi) = gone.span(a.at.min(b.at), a.at.max(b.at))?;
+        let (s, e) = if a.at <= b.at { (lo, hi) } else { (hi, lo) };
+        Some(Self {
+            start: put(self.start, s),
+            end: Some(put(end, e)),
         })
     }
 
@@ -370,6 +409,72 @@ impl Splice {
         } else {
             Some(Pos::new(p.col, self.moved(p.row)?))
         }
+    }
+}
+
+/// Rows that are removed together, wherever they are.
+pub struct Gone(Vec<Run>);
+
+/// Removed rows next to each other.
+struct Run {
+    start: u32,
+    end: u32,
+    /// How many are removed up to its end.
+    total: u32,
+}
+
+impl Gone {
+    /// From rows in order.
+    pub fn new(rows: &[u32]) -> Self {
+        let mut runs: Vec<Run> = Vec::new();
+        for (i, &row) in rows.iter().enumerate() {
+            let total = i as u32 + 1;
+            match runs.last_mut() {
+                Some(run) if run.end == row => (run.end, run.total) = (row + 1, total),
+                _ => runs.push(Run {
+                    start: row,
+                    end: row + 1,
+                    total,
+                }),
+            }
+        }
+        Self(runs)
+    }
+
+    pub fn count(&self) -> u32 {
+        self.0.last().map_or(0, |r| r.total)
+    }
+
+    /// The run a row is in, or how many rows before it are removed.
+    fn find(&self, row: u32) -> Result<&Run, u32> {
+        let k = self.0.partition_point(|r| r.end <= row);
+        match self.0.get(k) {
+            Some(run) if run.start <= row => Ok(run),
+            _ => Err(k.checked_sub(1).map_or(0, |k| self.0[k].total)),
+        }
+    }
+
+    /// Where a row lands, or `None` if it is removed.
+    pub fn moved(&self, row: u32) -> Option<u32> {
+        self.find(row).err().map(|before| row - before)
+    }
+
+    /// Where a row lands, or the first one kept after it.
+    fn before(&self, row: u32) -> u32 {
+        match self.find(row) {
+            Ok(run) => run.end - run.total,
+            Err(before) => row - before,
+        }
+    }
+
+    /// Where the first and last rows that stay land.
+    fn span(&self, first: u32, last: u32) -> Option<(u32, u32)> {
+        let lo = self.before(first);
+        let hi = match self.find(last) {
+            Ok(run) => (run.end - run.total).checked_sub(1)?,
+            Err(before) => last - before,
+        };
+        (lo <= hi).then_some((lo, hi))
     }
 }
 

@@ -1792,6 +1792,27 @@ fn measure() {
             });
         }
     }
+    {
+        use crate::engine::clean::{self, Work};
+        use crate::engine::{Rect, clean::split};
+        let all = Rect::new(Pos::new(0, 0), Pos::new(3, 99_999));
+        time("look for spaces in 400,000 cells", &mut || {
+            drop(clean::trim(&sheet, calc.on(0), all));
+        });
+        time("look for repeated rows in 100,000", &mut || {
+            drop(clean::repeats(&sheet, calc.on(0), all));
+        });
+        time("look at splitting 100,000 cells", &mut || {
+            drop(split(&sheet, calc.on(0), 1, ' '));
+        });
+        let paid = Rect::new(Pos::new(3, 0), Pos::new(3, 99_999));
+        let Work::Rows(gone) = clean::repeats(&sheet, calc.on(0), paid).work else {
+            unreachable!()
+        };
+        time(&format!("remove {} rows", gone.count()), &mut || {
+            sheet.clone().remove_rows(&gone);
+        });
+    }
     let mut plan = plan;
     time("find them all in a sheet that has them", &mut || {
         let a = crate::engine::append::Append::new(&mut plan, &sheet, calc.on(0));
@@ -2663,5 +2684,106 @@ mod highlighting {
         w.run("sheet-new");
         w.frames(2);
         assert_eq!(filled(&w), "");
+    }
+}
+
+mod cleaning {
+    use super::*;
+
+    fn pasted(text: &str) -> Window {
+        let mut w = Window::blank();
+        w.rt.paste(text);
+        w.frames(2);
+        w.click_cell("A1");
+        w
+    }
+
+    #[test]
+    fn spaces_are_looked_at_then_trimmed_in_one_step() {
+        let mut w = pasted(" Tea \tx\nMilk\ty  z");
+        w.run("clean");
+        assert!(w.rt.find("clean-sample-1").is_some());
+        assert!(w.rt.find("clean-sample-2").is_none());
+        assert_eq!(w.input("A1"), " Tea ");
+        w.click("clean-go");
+        assert!(w.rt.state.cleaning.is_none());
+        assert_eq!((w.input("A1"), w.input("B2")), ("Tea", "y z"));
+        w.run("clean");
+        assert!(w.rt.state.cleaning.is_some());
+        w.press(Key::Enter, Mods::NONE);
+        assert!(w.rt.state.cleaning.is_some(), "nothing to trim");
+        w.click("clean-cancel");
+        w.cmd('z');
+        assert_eq!((w.input("A1"), w.input("B2")), (" Tea ", "y  z"));
+    }
+
+    #[test]
+    fn repeated_rows_go_and_formulas_on_other_sheets_follow() {
+        let mut w = pasted("Tea\t1\nTea\t1\nMilk\t2\ntea\t1\nEggs\t3\t=B5");
+        w.run("sheet-new");
+        w.click_cell("A1");
+        w.keys("='Sheet 1'!B5\n");
+        w.run("sheet-previous");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        w.click("clean-go");
+        assert_eq!((w.input("A2"), w.input("A3")), ("Milk", "Eggs"));
+        assert_eq!((w.input("C3"), w.input("A4")), ("=B3", ""));
+        w.run("sheet-next");
+        assert_eq!(w.input("A1"), "='Sheet 1'!B3");
+        w.cmd('z');
+        w.run("sheet-next");
+        assert_eq!(w.input("A1"), "='Sheet 1'!B5");
+    }
+
+    #[test]
+    fn rows_can_be_compared_by_the_selected_columns() {
+        let mut w = pasted("a@x\t1\nb@x\t2\na@x\t3");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        assert!(w.rt.find("clean-sample-0").is_none());
+        w.click("clean-cancel");
+        w.drag(w.at("A1"), w.at("A3"));
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        assert!(w.rt.find("clean-sample-0").is_some());
+        assert!(w.rt.find("clean-note-0").is_some());
+        w.click("clean-go");
+        assert_eq!((w.input("B2"), w.input("B3")), ("2", ""));
+    }
+
+    #[test]
+    fn a_column_is_split_at_what_it_has_or_what_is_chosen() {
+        let mut w = pasted("Lee; Ann\t1\nRoy; Bo\t=B1+1");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "2");
+        w.click("clean-go");
+        assert_eq!((w.input("A2"), w.input("B2")), ("Roy", "Bo"));
+        assert_eq!(w.input("C2"), "=C1+1");
+        w.cmd('z');
+        assert_eq!((w.input("A2"), w.input("B2")), ("Roy; Bo", "=B1+1"));
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "2");
+        importing::choose(&mut w, "clean-split", "7");
+        w.click("clean-go");
+        assert_eq!((w.input("A1"), w.input("B1")), ("Lee;", "Ann"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_made_meanwhile_is_looked_at_before_anything_goes() {
+        let mut w = pasted(" Tea ");
+        w.run("clean");
+        let id = w.rt.state.doc().id.clone();
+        w.rt.update(|app, tx| {
+            let i = app.docs.iter().position(|d| d.id == id).unwrap();
+            app.change_at(i, 0, tx, |s| s.enter(Pos::new(0, 1), " new "));
+        });
+        w.frames(1);
+        w.click("clean-go");
+        assert_eq!(w.input("A1"), " Tea ");
+        assert!(w.rt.find("clean-note-0").is_some());
+        w.click("clean-go");
+        assert_eq!((w.input("A1"), w.input("A2")), ("Tea", "new"));
     }
 }

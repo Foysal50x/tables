@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
+use super::refs::{Gone, MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::sheet::{Results, Sheet, Tint};
 use super::value::{self, Format, Value};
 
@@ -92,6 +92,12 @@ impl Rule {
             && max.row < MAX_ROWS
     }
 
+    /// The rule after rows are removed.
+    pub fn without(mut self, gone: &Gone) -> Option<Self> {
+        self.range = self.range.without(gone)?;
+        Some(self)
+    }
+
     /// The rule after rows or columns are inserted or deleted. `None` once the cells it looks at,
     /// or the column it compares them with, are gone.
     pub fn spliced(mut self, edit: super::Splice) -> Option<Self> {
@@ -149,14 +155,14 @@ impl Marks {
 
 /// What makes two cells the same.
 #[derive(PartialEq, Eq, Hash)]
-enum Same {
+pub enum Same {
     Number(u64),
     Text(String),
     Bool(bool),
 }
 
 impl Same {
-    fn of(v: &Value) -> Option<Self> {
+    pub fn of(v: &Value) -> Option<Self> {
         match v {
             // Adding zero makes -0 the same as 0.
             Value::Num(n) => Some(Self::Number((n + 0.0).to_bits())),
