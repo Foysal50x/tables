@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history and appending to a table are done, highlight rules are next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table and highlight rules are done, cleaning up without AI is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -152,7 +152,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Safe CSV import (done) | `00123` shows as 123, long IDs round, and an unreadable file does nothing | A preview with a type for each column, IDs and phone numbers kept as text, and clear errors |
 | Append to a table (done) | A monthly bank export has to be pasted by hand | Import into an existing table: match columns by heading, skip rows already there, preview first |
 | Version history (done) | Undo ends when the app quits, and a synced overwrite cannot be rolled back later | Automatic local versions with a cap on space; look at one, then restore it or copy cells from it |
-| Highlight rules | Overdue or over-budget rows have to be coloured by hand | A few rules (above, below, contains, duplicate, overdue) using the existing fills |
+| Highlight rules (done) | Overdue or over-budget rows have to be coloured by hand | A few rules (above, below, contains, duplicate, overdue) using the existing fills |
 | Clean up without AI | Imported data has duplicates, stray spaces and joined columns | Trim, split column, and remove duplicates, each with a count and a preview |
 | Paste values, transpose | Pasting inside the app always carries formulas | Shift-Command-V for values; transpose in the context menu |
 | Checkboxes | To-do and packing lists use typed text | A checkbox format for TRUE/FALSE; Space toggles it |

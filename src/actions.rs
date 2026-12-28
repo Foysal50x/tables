@@ -69,7 +69,7 @@ impl App {
 
     /// Keys no text field took.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.importing.is_some() {
+        if self.has_dialog() {
             return false;
         }
         self.swipe.close();
@@ -137,10 +137,14 @@ impl App {
         true
     }
 
+    fn has_dialog(&self) -> bool {
+        self.importing.is_some() || self.highlighting.is_some()
+    }
+
     /// Runs a named command. Menus, keys and the toolbar all come here.
     pub fn command(&mut self, id: &str, tx: &mut Tx) -> bool {
-        // The menu bar still works while a file waits to be imported.
-        if self.importing.is_some() {
+        // The menu bar still works while a dialog is open.
+        if self.has_dialog() {
             return false;
         }
         if self.viewing.is_some() {
@@ -276,6 +280,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "versions" => self.open_versions(tx),
+            "highlight" => self.open_highlight(),
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
@@ -466,7 +471,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
-        if self.importing.is_some() || self.viewing.is_some() {
+        if self.has_dialog() || self.viewing.is_some() {
             return;
         }
         self.commit(tx);
@@ -659,6 +664,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
         add_sorts(m, app),
         &[
             ("", ""),
+            ("highlight", "Highlight Cells…"),
             ("clear", "Clear Contents"),
             ("clear-style", "Clear Formatting"),
             ("delete-rows", &rows),
@@ -710,6 +716,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = add_sorts(m, app)
         .separator()
         .item(PopupItem::new("find", "Find and Replace…"))
+        .item(PopupItem::new("highlight", "Highlight Cells…"))
         .separator();
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))

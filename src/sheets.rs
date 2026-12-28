@@ -14,9 +14,6 @@ pub const STRIP_H: f32 = 34.0;
 const TAB_H: f32 = 24.0;
 const GAP: f32 = 2.0;
 const NAME_KEY: &str = "sheet-name";
-/// Set once the person has agreed to a folder holding tables older versions can't open.
-#[cfg(not(target_arch = "wasm32"))]
-const TOLD: &str = "told.sheets";
 
 pub fn tab_key(id: SheetId) -> String {
     format!("sheet-{id}")
@@ -150,13 +147,20 @@ impl App {
     /// Whether the open table may be saved in the form that holds several sheets. Asks once when
     /// a folder shares it with computers whose Tables may be older.
     pub fn may_have_sheets(&mut self) -> bool {
+        !self.doc().is_plain() || self.may_need_newer("told.sheets", "tables with several sheets")
+    }
+
+    /// The same for the form that has highlight rules.
+    pub fn may_have_rules(&mut self) -> bool {
+        self.doc().has_rules() || self.may_need_newer("told.rules", "tables that highlight cells")
+    }
+
+    /// `told` is set once the person has agreed to a folder holding such tables.
+    fn may_need_newer(&mut self, told: &str, what: &str) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.link.dir.is_some()
-            && self.doc().is_plain()
-            && self.prefs.get::<bool>(TOLD) != Some(true)
-        {
+        if self.link.dir.is_some() && self.prefs.get::<bool>(told) != Some(true) {
             let sure = ui::ask(
-                "Older versions of Tables can’t open tables with several sheets.",
+                &format!("Older versions of Tables can’t open {what}."),
                 "This table is kept in a folder. Other computers that use the folder need this \
                  version to see it.",
                 "Continue",
@@ -164,8 +168,11 @@ impl App {
             if !sure {
                 return false;
             }
-            self.prefs.set(TOLD, &true).ok();
+            self.prefs.set(told, &true).ok();
         }
+        // A browser has no folder.
+        #[cfg(target_arch = "wasm32")]
+        let _ = (told, what);
         true
     }
 

@@ -12,6 +12,7 @@ mod edit;
 mod engine;
 mod find;
 mod grid;
+mod highlight;
 mod import;
 #[cfg(unix)]
 mod mcp;
@@ -109,6 +110,8 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Format", "Percent", "percent"),
         item!("Format", "Date", "date"),
         item!("Format", "Plain Text", "text"),
+        MenuItem::separator().menu("Format"),
+        item!("Format", "Highlight Cells…", "highlight"),
         item!("Table", "Insert Row Above", "row-above"),
         item!("Table", "Insert Row Below", "row-below"),
         item!("Table", "Insert Column Before", "col-left"),

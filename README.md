@@ -7,6 +7,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Several sheets in one table, as tabs, with formulas that read across them: `=SUM(Income!B2:B9)`.
 - Find and replace, sorting, filling, and undo.
 - CSV import with a preview: codes keep their zeros, dates are read in one order, and nothing runs as a formula. A later file’s rows can be added to a sheet, without the ones already there. CSV export.
+- Highlight rules that fill cells or whole rows: above, below, contains, duplicates and overdue. A limit can be another column, such as a budget.
 - Earlier versions of each table, kept on this computer: look at one, copy cells from it, or restore it.
 - Tables kept on your Mac, or in Dropbox, iCloud Drive or any other folder you choose.
 - A built-in MCP server, so you can modify tables from Claude or ChatGPT.
