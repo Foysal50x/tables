@@ -35,7 +35,7 @@ struct Note {
 }
 
 /// Where `needle` is in `text`, whatever the case, as byte ranges that don't overlap.
-fn matches(text: &str, needle: &str) -> Vec<(usize, usize)> {
+pub fn matches(text: &str, needle: &str) -> Vec<(usize, usize)> {
     let needle: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
     let mut out = Vec::new();
     let mut from = 0;

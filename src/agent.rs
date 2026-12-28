@@ -12,12 +12,16 @@ use crate::edit::tidy;
 use crate::engine::functions::FUNCTIONS;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index, quoted};
 use crate::engine::{
-    Calc, Format, HAlign, Pos, Rect, Results, Sheet, Splice, Style, Tint, Value, col_name, parse,
+    Calc, Cell, Format, HAlign, Pos, Rect, Results, Sheet, Splice, Style, Tint, Value, col_name,
+    parse,
 };
+use crate::find::matches;
 use crate::store::{self, Doc, NamedSheet, SheetId};
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
+/// The most rows one search returns.
+const FOUND_LIMIT: usize = 100;
 /// The most cells one call may format beyond the ones in use, each of which it creates.
 const FORMAT_LIMIT: u64 = 20_000;
 /// The most formula results or errors one edit reports.
@@ -36,7 +40,9 @@ pub fn instructions() -> String {
          'Project Costs'!C5. Write dates as 2026-12-21, since 5/4/2026 is read as May 4. Amounts \
          can have a symbol: $5, €5, ৳5. Cells are named as in Excel: B2, A1:C9, \
          A:A. Use formulas for anything computed, so the table stays live. Right after \
-         create_table, call open_table, so the person watches it take shape. The title already \
+         create_table, call open_table, so the person watches it take shape. To look something up \
+         in a long table call find_cells, and to add to the end of a list call append_rows; \
+         neither needs the table read first. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
          inside its cell; there are no other charts, merged cells, or formulas that read other \
          tables. Functions: {}.",
@@ -103,6 +109,20 @@ pub fn tools() -> Vec<Json> {
             }),
         ),
         tool(
+            "find_cells",
+            "Find the rows that have some text in them. Letter case doesn't matter. Returns each \
+             row's number, the cells that match, and what the row's cells show from column A on.",
+            true,
+            &["table", "text"],
+            json!({
+                "table": table,
+                "sheet": {"type": "string", "description": "The sheet's id, from list_sheets. Default: every sheet."},
+                "text": {"type": "string", "description": "Matches any part of a cell, as it is shown: $1,200.00 or Mar 1, 2026."},
+                "range": {"type": "string", "description": "Only look here, such as B:B or A2:D500. Needs `sheet` when the table has several."},
+                "inputs": {"type": "boolean", "description": "Look in what was entered, such as formulas, instead of what is shown. Default: false."},
+            }),
+        ),
+        tool(
             "create_table",
             "Make a new table, optionally with cells from A1.",
             false,
@@ -124,6 +144,20 @@ pub fn tools() -> Vec<Json> {
                 "sheet": sheet,
                 "start": {"type": "string", "description": "The block's top left cell, such as B2."},
                 "rows": rows,
+            }),
+        ),
+        tool(
+            "append_rows",
+            "Add rows below the last filled one of a list. They look like the row above them. \
+             Returns where they went, the results of their formulas and any errors now in the \
+             table. Refused when the list ends in a total.",
+            false,
+            &["table", "rows"],
+            json!({
+                "table": table,
+                "sheet": sheet,
+                "rows": rows,
+                "column": {"type": "string", "description": "The list's first column, such as G. Default: A."},
             }),
         ),
         tool(
@@ -282,6 +316,26 @@ struct Read {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Find {
+    table: String,
+    sheet: Option<String>,
+    text: String,
+    range: Option<String>,
+    #[serde(default)]
+    inputs: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Append {
+    table: String,
+    sheet: Option<String>,
+    rows: Rows,
+    column: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Create {
     title: String,
     #[serde(default)]
@@ -407,8 +461,10 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
     match tool {
         "list_tables" => Ok(list(app)),
         "read_table" => read(app, from(args)?),
+        "find_cells" => find_cells(app, from(args)?),
         "create_table" => create(app, from(args)?, tx),
         "write_cells" => write(app, from(args)?, tx),
+        "append_rows" => append(app, from(args)?, tx),
         "format_cells" => format(app, from(args)?, tx),
         "insert_rows_or_columns" => lines(app, from(args)?, false, tx),
         "delete_rows_or_columns" => lines(app, from(args)?, true, tx),
@@ -633,6 +689,77 @@ fn read(app: &App, a: Read) -> Reply {
     }))
 }
 
+fn find_cells(app: &App, a: Find) -> Reply {
+    if a.text.is_empty() {
+        return Err("text is empty. Say what to look for.".into());
+    }
+    let (i, ks) = match (&a.sheet, &a.range) {
+        (None, None) => {
+            let i = find(app, &a.table)?;
+            (i, 0..app.docs[i].sheets.len())
+        }
+        _ => {
+            let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
+            (i, k..k + 1)
+        }
+    };
+    let doc = &app.docs[i];
+    let within = (a.range.as_deref())
+        .map(|r| rect(r, &doc.sheets[ks.start].name))
+        .transpose()?;
+    Ok(with_results(app, i, ks.start, |_, book| {
+        let mut found = Vec::new();
+        let (mut count, mut room) = (0, READ_LIMIT);
+        let mut next = None;
+        for k in ks {
+            let (sheet, calc) = (&doc.sheets[k].grid, book.on(k));
+            let mut rows: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+            for (p, cell) in sheet.cells() {
+                if cell.input.is_empty() || within.is_some_and(|r| !r.contains(*p)) {
+                    continue;
+                }
+                let is_hit = if a.inputs {
+                    !matches(&cell.input, &a.text).is_empty()
+                } else {
+                    !matches(&calc.display(sheet, *p), &a.text).is_empty()
+                };
+                if is_hit {
+                    rows.entry(p.row).or_default().push(p.to_string());
+                }
+            }
+            count += rows.len();
+            let cols = sheet.used().0;
+            for (row, cells) in rows {
+                // The first always fits, and nothing after one that doesn't is returned.
+                let fits = found.is_empty() || (found.len() < FOUND_LIMIT && cols <= room);
+                if next.is_some() || !fits {
+                    next.get_or_insert((k, row));
+                    continue;
+                }
+                room = room.saturating_sub(cols);
+                let values = (0..cols).map(|c| calc.display(sheet, Pos::new(c, row)));
+                found.push(json!({
+                    "sheet": named(doc, k),
+                    "row": row + 1,
+                    "cells": cells,
+                    "values": values.collect::<Vec<_>>(),
+                }));
+            }
+        }
+        let mut out = json!({"id": doc.id, "title": doc.title, "count": count, "rows": found});
+        if let Some((k, row)) = next {
+            out["more"] = json!(format!(
+                "{} more rows have it, from row {} of {:?} on. Make the text longer, or look on \
+                 with `sheet` and `range`.",
+                count - found.len(),
+                row + 1,
+                doc.sheets[k].name
+            ));
+        }
+        out
+    }))
+}
+
 /// The cells `rows` covers from `start`, or `None` when there are none.
 fn block(start: Pos, rows: &Rows) -> Result<Option<Rect>, String> {
     let (w, h) = (rows.iter().map(Vec::len).max().unwrap_or(0), rows.len());
@@ -735,6 +862,62 @@ fn write(app: &mut App, a: Write, tx: &mut Tx) -> Reply {
         doc.sheets[k].grid = grid;
     });
     report(app, &id, on, wrote)
+}
+
+/// Adds rows to the end of a list, as if typed into cells that look like the ones above.
+fn append(app: &mut App, a: Append, tx: &mut Tx) -> Reply {
+    let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
+    not_typing(app, i, k)?;
+    let first = a.column.as_deref().map_or(Ok(0), column)?;
+    let sheet = &app.docs[i].sheets[k].grid;
+    let wide = block(Pos::new(first, 0), &a.rows)?.ok_or("There are no rows to add.")?;
+    let cols = wide.min.col..=wide.max.col;
+    // Another list beside this one may be longer.
+    let last = (cols.clone())
+        .filter_map(|c| {
+            (sheet.cells().range(Pos::new(c, 0)..Pos::new(c + 1, 0)))
+                .rfind(|(_, cell)| !cell.input.trim().is_empty())
+                .map(|(p, _)| p.row)
+        })
+        .max();
+    if let Some(total) = last.and_then(|row| {
+        (cols.clone())
+            .map(|c| Pos::new(c, row))
+            .find(|p| sheet.closes(*p))
+    }) {
+        return Err(format!(
+            "The list ends in a total: {total} is {}. Make room above it with \
+             insert_rows_or_columns, fill it with write_cells, and check that the total reads the \
+             new rows.",
+            sheet.input(total)
+        ));
+    }
+    let start = Pos::new(first, last.map_or(0, |row| row + 1));
+    let wrote = block(start, &a.rows)?.ok_or("There are no rows to add.")?;
+    // The first row is likely headings, which look like no other row.
+    let looks: Vec<Style> = match last.filter(|row| *row > 0) {
+        Some(row) => cols.map(|c| sheet.style(Pos::new(c, row))).collect(),
+        None => vec![Style::default(); wide.cols() as usize],
+    };
+    let (id, on) = ids(app, i, k);
+    app.edit_at(i, on, tx, |doc| {
+        let mut grid = std::mem::take(&mut doc.sheets[k].grid);
+        for p in wrote.iter() {
+            let style = looks[(p.col - first) as usize];
+            if style != Style::default() {
+                grid.put(
+                    p,
+                    Cell {
+                        input: "".into(),
+                        style,
+                    },
+                );
+            }
+        }
+        enter(&mut grid, start, &a.rows, &doc.names());
+        doc.sheets[k].grid = grid;
+    });
+    report(app, &id, on, Some(wrote))
 }
 
 fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {

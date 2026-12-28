@@ -1639,6 +1639,66 @@ mod sheets {
         }
 
         #[test]
+        fn rows_are_found_on_any_sheet_by_what_they_show() {
+            let mut w = Window::three();
+            let id = w.rt.state.doc().id.clone();
+            let other = w.rt.state.doc().sheets[1].id.to_string();
+            for (sheet, rows) in [
+                ("1", json!([["Tea", "$1200"], ["Milk", 3]])),
+                (&*other, json!([["green TEA", "=1+1"]])),
+            ] {
+                let args = json!({"table": id, "sheet": sheet, "start": "A20", "rows": rows});
+                w.ask("write_cells", args).unwrap();
+            }
+            let mut find = |mut args: Json| {
+                args["table"] = json!(id);
+                w.ask("find_cells", args)
+            };
+            let found = find(json!({"text": "tea"})).unwrap();
+            assert_eq!(found["count"], 2);
+            assert_eq!(found["rows"][0]["values"][1], "$1,200.00");
+            assert_eq!(found["rows"][1]["sheet"]["id"], other);
+            assert_eq!(found["rows"][1]["cells"], json!(["A20"]));
+            let count = |found: Result<Json, String>| found.unwrap()["count"].clone();
+            assert_eq!(
+                count(find(json!({"text": "1,200", "sheet": "1", "range": "A:A"}))),
+                0
+            );
+            assert_eq!(count(find(json!({"text": "=1+", "inputs": true}))), 1);
+            assert!(find(json!({"text": "tea", "range": "A:A"})).is_err());
+        }
+
+        #[test]
+        fn added_rows_go_below_a_list_and_look_like_it() {
+            let mut w = Window::blank();
+            let made = w.ask(
+                "create_table",
+                json!({"title": "Log", "header": true, "rows": [
+                    ["Code", "Paid", null, "Other"],
+                    ["'007", "$5", null, "x"],
+                    [null, null, null, "longer"],
+                ]}),
+            );
+            let id = made.unwrap()["id"].clone();
+            let mut ask = |tool: &str, mut args: Json| {
+                args["table"] = id.clone();
+                w.ask(tool, args)
+            };
+            ask("format_cells", json!({"range": "A2", "format": "Text"})).unwrap();
+            let rows = json!([["008", 7], ["009", "€2"]]);
+            let added = ask("append_rows", json!({"rows": rows})).unwrap();
+            assert_eq!(added["range"], "A3:B4");
+            let read = ask("read_table", json!({"range": "A3:B4"})).unwrap();
+            assert_eq!(read["rows"], json!([["008", "$7.00"], ["009", "€2.00"]]));
+            // Nothing is put below a total, where it would be left out.
+            ask("append_rows", json!({"rows": [[null, "=SUM(B2:B4)"]]})).unwrap();
+            assert!(ask("append_rows", json!({"rows": [["010", 1]]})).is_err());
+            assert!(ask("append_rows", json!({"rows": [[]]})).is_err());
+            let beside = json!({"rows": [["y"]], "column": "D"});
+            assert_eq!(ask("append_rows", beside).unwrap()["range"], "D4");
+        }
+
+        #[test]
         fn a_change_goes_to_the_sheet_named_while_another_is_on_screen() {
             let mut w = Window::three();
             let id = w.rt.state.doc().id.clone();
