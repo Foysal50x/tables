@@ -46,7 +46,19 @@ pub struct Clip {
     pub sheet: SheetId,
     pub rect: Rect,
     pub cells: Vec<Cell>,
+    /// The same without formulas, as they were when copied.
+    pub values: Vec<Cell>,
     pub cut: bool,
+}
+
+/// How copied cells go in.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Paste {
+    /// With their formulas and looks.
+    All,
+    Values,
+    /// With rows as columns.
+    Turned,
 }
 
 /// What a held pointer is doing in the grid.

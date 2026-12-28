@@ -239,6 +239,93 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
 }
 
 #[test]
+fn values_paste_without_formulas_and_keep_the_look_of_where_they_go() {
+    let mut w = Window::blank();
+    w.keys("$2\t=A1*2\n");
+    w.click_cell("D4");
+    w.cmd('b');
+    w.click_cell("B1");
+    w.cmd('c');
+    w.click_cell("D4");
+    w.press(
+        Key::Command('v'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(3);
+    assert_eq!((w.input("D4"), w.shown("D4").as_str()), ("4", "$4.00"));
+    assert!(w.rt.state.style().bold);
+    // Values of cut cells are copied, and the cells still move when all of them is pasted.
+    w.click_cell("B1");
+    w.cmd('x');
+    w.click_cell("D5");
+    w.press(
+        Key::Command('v'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(3);
+    assert_eq!((w.input("D5"), w.input("B1")), ("4", "=A1*2"));
+    w.click_cell("D6");
+    w.cmd('v');
+    w.frames(3);
+    assert_eq!((w.input("D6"), w.input("B1")), ("=A1*2", ""));
+}
+
+#[test]
+fn a_formula_from_another_app_pastes_as_text_among_values() {
+    let mut w = Window::blank();
+    w.rt.update(|app, tx| app.paste("=1+1\t$5", crate::app::Paste::Values, tx));
+    w.frames(3);
+    assert_eq!(
+        (w.shown("A1").as_str(), w.shown("B1").as_str()),
+        ("=1+1", "$5.00")
+    );
+}
+
+#[test]
+fn values_pasted_while_editing_go_in_the_cell_as_text() {
+    let mut w = Window::blank();
+    w.keys("7\n");
+    w.click_cell("A1");
+    w.cmd('c');
+    w.click_cell("B2");
+    w.keys("note ");
+    w.press(
+        Key::Command('v'),
+        Mods {
+            shift: true,
+            ..Mods::CMD
+        },
+    );
+    w.frames(3);
+    w.keys("\n");
+    assert_eq!((w.input("B2"), w.input("A1")), ("note 7", "7"));
+}
+
+#[test]
+fn rows_paste_as_columns_with_formulas_that_follow() {
+    let mut w = Window::blank();
+    w.keys("Tea\t3\nMilk\t4\nAll\t=SUM(B1:B2)\n");
+    w.drag(w.at("A1"), w.at("B3"));
+    w.cmd('c');
+    w.click_cell("D5");
+    w.run("paste-turned");
+    w.frames(3);
+    assert_eq!((w.input("E5"), w.input("F6")), ("Milk", "=SUM(D6:E6)"));
+    assert_eq!(
+        (w.shown("F6").as_str(), w.selected()),
+        ("7", "D5:F6".into())
+    );
+    w.cmd('z');
+    assert_eq!((w.input("E5"), w.input("B3")), ("", "=SUM(B1:B2)"));
+}
+
+#[test]
 fn rows_from_another_app_paste_as_cells() {
     let mut w = Window::blank();
     w.click_cell("B2");
@@ -371,7 +458,7 @@ fn selected_columns_sort_by_any_one_of_them() {
                 Lamp\t120\t=B4*2\tn3\n\
                 Total\t=SUM(B2:B4)\t\t";
     w.rt.update(|app, tx| {
-        app.paste(rows, tx);
+        app.paste(rows, crate::app::Paste::All, tx);
         app.command("header", tx);
     });
     let column = |w: &Window, c: &str| {

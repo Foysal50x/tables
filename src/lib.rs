@@ -99,6 +99,8 @@ fn menus() -> Vec<MenuItem<App>> {
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
         item!("File", "Connect Claude or ChatGPT…", "agents"),
+        item!("Edit", "Paste Values", "paste-values", "cmd+shift+v"),
+        item!("Edit", "Paste Rows as Columns", "paste-turned"),
         item!("Edit", "Find and Replace…", "find", "cmd+f"),
         item!("Edit", "Find Next", "find-next", "cmd+g"),
         item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
