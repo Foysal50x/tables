@@ -344,6 +344,49 @@ fn rows_from_another_app_paste_as_cells() {
 }
 
 #[test]
+fn checkboxes_toggle_with_space_and_a_press_on_the_box() {
+    let mut w = Window::blank();
+    w.keys("Milk\nEggs\nTea\n");
+    w.drag(w.at("B1"), w.at("B3"));
+    w.run("checkbox");
+    assert_eq!(["B1", "B2", "B3"].map(|n| w.input(n)), ["FALSE"; 3]);
+    // A press on the box toggles that one. One beside it only selects.
+    w.click_cell("B2");
+    assert_eq!(
+        ["B1", "B2", "B3"].map(|n| w.input(n)),
+        ["FALSE", "TRUE", "FALSE"]
+    );
+    let (x, y) = w.at("B3");
+    w.drag((x - 40.0, y), (x - 40.0, y));
+    assert_eq!((w.input("B3"), w.selected().as_str()), ("FALSE", "B3"));
+    // Space makes all that are selected like the first one, in one step.
+    w.drag(w.at("B1"), w.at("B3"));
+    w.keys(" ");
+    assert_eq!(["B1", "B2", "B3"].map(|n| w.input(n)), ["TRUE"; 3]);
+    w.cmd('z');
+    assert_eq!(
+        ["B1", "B2", "B3"].map(|n| w.input(n)),
+        ["FALSE", "TRUE", "FALSE"]
+    );
+    // Without a checkbox, Space is typed.
+    w.click_cell("A4");
+    w.keys(" x\n");
+    assert_eq!(w.input("A4"), " x");
+}
+
+#[test]
+fn a_formula_in_a_checkbox_is_never_written_over() {
+    let mut w = Window::blank();
+    w.keys("5\t=A1>3\n");
+    w.click_cell("B1");
+    w.run("checkbox");
+    w.keys(" ");
+    w.click_cell("B1");
+    assert!(w.rt.state.editing.is_none());
+    assert_eq!((w.input("B1"), w.shown("B1").as_str()), ("=A1>3", "TRUE"));
+}
+
+#[test]
 fn dragging_the_fill_handle_continues_a_series() {
     let mut w = Window::blank();
     w.keys("10\n20\n");

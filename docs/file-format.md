@@ -32,7 +32,9 @@ A formula is kept as it was typed, with other sheets by name: `=SUM(Income!B2:B9
 
 ## Number formats
 
-A cell's `format` is `Number`, `Currency`, `Percent`, `Date` or `Text`. `Currency` is dollars. Others have their code after it: `Currency EUR`, `Currency BDT`. Versions from before those existed refuse a table that has one and leave its file alone. A separate field for the currency would be dropped by them, turning euros into dollars.
+A cell's `format` is `Number`, `Currency`, `Percent`, `Date`, `Checkbox` or `Text`. `Currency` is dollars. Others have their code after it: `Currency EUR`, `Currency BDT`. Versions from before those existed refuse a table that has one and leave its file alone. A separate field for the currency would be dropped by them, turning euros into dollars.
+
+`Checkbox` draws a cell that holds `TRUE` or `FALSE` as a box. The text in `cells` stays `TRUE` or `FALSE`. As with the currencies, versions from before it refuse a table that has one and leave its file alone.
 
 Dates typed in numbers are saved so that they read the same on every computer. `5/4/2026` in a saved table is always May 4. Where the region puts the day first, typing it saves `2026-04-05`.
 

@@ -113,6 +113,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Format", "Currency", "currency"),
         item!("Format", "Percent", "percent"),
         item!("Format", "Date", "date"),
+        item!("Format", "Checkbox", "checkbox"),
         item!("Format", "Plain Text", "text"),
         MenuItem::separator().menu("Format"),
         item!("Format", "Highlight Cells…", "highlight"),

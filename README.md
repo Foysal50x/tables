@@ -10,6 +10,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Highlight rules that fill cells or whole rows: above, below, contains, duplicates and overdue. A limit can be another column, such as a budget.
 - Clean Up: trim extra spaces, remove repeated rows and split a column, each with a count and a preview.
 - Summarize: totals, averages or counts by category, on a sheet of ordinary formulas that follow the rows.
+- Checkboxes: click one, or press Space to check all that are selected.
 - Paste Values (Shift-Command-V) leaves formulas behind, and Paste Rows as Columns turns a table on its side.
 - Earlier versions of each table, kept on this computer: look at one, copy cells from it, or restore it.
 - Tables kept on your Mac, or in Dropbox, iCloud Drive or any other folder you choose.

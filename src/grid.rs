@@ -15,6 +15,7 @@ use crate::edit::Place;
 use crate::engine::refs::same_name;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Tint, Value, col_name, parse, value};
 use crate::theme::{Theme, cell_font, font, text_width};
+use crate::ui;
 
 pub const ROW_H: f32 = 26.0;
 /// The strip of column letters.
@@ -230,6 +231,10 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
                 }
                 _ => {
                     app.select(if extend { from } else { p }, p);
+                    if !extend && app.viewing.is_none() && on_box(app, p, x) {
+                        app.hold = Some(Hold::Check(p));
+                        return;
+                    }
                     if d.clicks == 2 {
                         app.begin_edit(Place::Cell, None, tx);
                         return;
@@ -242,7 +247,11 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
         Phase::Move => {
             let active = app.sel().active;
             match app.hold {
-                Some(Hold::Select) => app.select(active, p),
+                Some(Hold::Check(from)) if from == p => return,
+                Some(Hold::Select | Hold::Check(_)) => {
+                    app.hold = Some(Hold::Select);
+                    app.select(active, p);
+                }
                 Some(Hold::Columns) => {
                     app.select(Pos::new(active.col, 0), Pos::new(p.col, last_row))
                 }
@@ -252,8 +261,37 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
             }
             follow(app, d, p, tx);
         }
-        Phase::Up => app.hold = None,
+        Phase::Up => {
+            if let Some(Hold::Check(p)) = app.hold.take()
+                && !d.cancelled
+            {
+                app.toggle(Rect::cell(p), tx);
+            }
+        }
     }
+}
+
+/// How wide a cell's checkbox is.
+const BOX: f32 = 16.0;
+
+/// How far into a cell `w` wide its checkbox starts.
+fn box_left(align: Option<HAlign>, w: f32) -> f32 {
+    match align.unwrap_or(HAlign::Center) {
+        HAlign::Left => PAD,
+        HAlign::Center => (w - BOX) / 2.0,
+        HAlign::Right => w - PAD - BOX,
+    }
+}
+
+/// Whether `x` in the window is on the checkbox of `p`, with a little room beside it.
+fn on_box(app: &App, p: Pos, x: f32) -> bool {
+    let sheet = app.sheet();
+    if sheet.checked(p).is_none() || sheet.input(p).is_empty() {
+        return false;
+    }
+    let cell = app.viewport[0] + GUTTER + col_x(sheet, p.col) - app.scroll.get()[0];
+    let left = cell + box_left(sheet.style(p).align, sheet.width(p.col));
+    (left - 3.0..=left + BOX + 3.0).contains(&x)
 }
 
 /// Keeps scrolling while a drag is held past the grid's edge.
@@ -537,6 +575,14 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
             .label(app.calc().display(sheet, p))
             .absolute(x, y)
             .size(w, ROW_H)
+            .inert();
+    }
+    if let (Value::Bool(on), Format::Checkbox) = (value, style.format) {
+        let ink = style.color.map_or(t.accent, |tint| t.ink(tint));
+        return ui::check_mark(t, *on, ink)
+            .key(p.to_string())
+            .border(1.0, if *on { ink } else { t.muted })
+            .absolute(x + box_left(style.align, w), y + (ROW_H - BOX) / 2.0)
             .inert();
     }
     let mut shown = app.calc().display(sheet, p);
