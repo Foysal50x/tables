@@ -175,8 +175,29 @@ pub fn save_link(prefs: &mut Prefs, dir: Option<&Path>, synced: &Synced) {
     prefs.set(FOLDER, &dir.to_string_lossy().into_owned()).ok();
 }
 
+/// Whether something is saved under a table's id that this version can't read, such as a damaged
+/// table or one from a newer version.
+pub fn is_unreadable(prefs: &Prefs, id: &str) -> bool {
+    (prefs.get::<String>(&key(id))).is_some_and(|text| Saved::parse(&text).is_none())
+}
+
+/// How many listed tables this version can't read.
+pub fn unreadable(prefs: &Prefs) -> usize {
+    let ids: String = prefs.get(IDS).unwrap_or_default();
+    ids.split_whitespace()
+        .filter(|id| is_unreadable(prefs, id))
+        .count()
+}
+
+/// Lists the tables there are. Ones that can't be read stay listed, or syncing would take them to
+/// be deleted here and delete them everywhere.
 pub fn save_ids(prefs: &mut Prefs, docs: &[Doc]) -> bool {
-    let ids: Vec<&str> = docs.iter().map(|d| d.id.as_str()).collect();
+    let before: String = prefs.get(IDS).unwrap_or_default();
+    let mut ids: Vec<&str> = docs.iter().map(|d| d.id.as_str()).collect();
+    ids.extend(
+        (before.split_whitespace())
+            .filter(|id| docs.iter().all(|d| d.id != *id) && is_unreadable(prefs, id)),
+    );
     prefs.set(IDS, &ids.join(" ")).is_ok()
 }
 
@@ -217,6 +238,8 @@ pub fn load_deleted(prefs: &mut Prefs, now: i64) -> Vec<Deleted> {
                 let doc = Doc::new(id.into(), title, modified, saved.sheet());
                 kept.push(Deleted { doc, at });
             }
+            // It keeps its place in the list, and may be read by another version.
+            None if now - at < KEEP_MS && is_unreadable(prefs, id) => {}
             _ => drop(remove(prefs, id)),
         }
     }
@@ -225,8 +248,18 @@ pub fn load_deleted(prefs: &mut Prefs, now: i64) -> Vec<Deleted> {
 }
 
 pub fn save_deleted(prefs: &mut Prefs, deleted: &[Deleted]) -> bool {
-    let list: Vec<String> = (deleted.iter())
+    let mut list: Vec<String> = (deleted.iter())
         .map(|d| format!("{}:{}", d.doc.id, d.at))
         .collect();
+    let before: String = prefs.get(DELETED).unwrap_or_default();
+    list.extend(
+        (before.split_whitespace())
+            .filter(|item| {
+                (item.split_once(':')).is_some_and(|(id, _)| {
+                    is_unreadable(prefs, id) && deleted.iter().all(|d| d.doc.id != id)
+                })
+            })
+            .map(Into::into),
+    );
     prefs.set(DELETED, &list.join(" ")).is_ok()
 }

@@ -986,4 +986,45 @@ mod tests {
         );
         assert_eq!(at("/Users/t/Dropbox (Work)/Tables"), "Dropbox (Work)");
     }
+
+    #[test]
+    fn a_table_this_mac_cannot_read_is_not_deleted_from_the_folder() {
+        let shared = Shared::new("damaged");
+        let mut a = Mac::joined(&shared);
+        a.app.prefs.set("table.trip", "{\"title\":").unwrap();
+        a.app = App::with(std::mem::replace(&mut a.app.prefs, Prefs::memory()));
+        a.restart();
+        a.set("books", "carry on");
+        a.sync();
+        assert!(shared.files().contains(&name("trip")));
+        assert_eq!(Mac::joined(&shared).app.docs.len(), 4);
+    }
+
+    #[test]
+    fn a_newer_versions_file_in_the_folder_is_left_alone() {
+        let shared = Shared::new("newer");
+        let mut a = Mac::joined(&shared);
+        let newer = include_str!("../fixtures/unreadable/newer.table");
+        std::fs::write(file(&shared.0, "trip"), newer).unwrap();
+        a.sync();
+        a.set("trip", "edited here");
+        a.sync();
+        assert_eq!(a.cell("trip"), "edited here");
+        assert!(a.app.link.trouble.is_some());
+        let there = std::fs::read_to_string(file(&shared.0, "trip")).unwrap();
+        assert_eq!(there, newer);
+    }
+
+    /// Macs remember these hashes. If one changes, edits and deletions made offline before an
+    /// upgrade turn into copies and come back.
+    #[test]
+    fn tables_from_0_2_0_keep_their_hashes() {
+        let hash_of = |text| hash(&Saved::parse(text).unwrap());
+        let everything = include_str!("../fixtures/v0.2.0/everything.table");
+        let empty = include_str!("../fixtures/v0.2.0/empty.table");
+        assert_eq!(
+            (hash_of(everything), hash_of(empty)),
+            (2_928_841_518_281_539_272, 15_658_334_225_917_626_336)
+        );
+    }
 }

@@ -12,6 +12,10 @@ use rune::{AppHandle, MessageButton, MessageDialog, Tx};
 use crate::app::App;
 use crate::connect;
 
+/// Whether this build looks for updates. Off in this fork: the releases below are the official
+/// app's, and [`SIGNED`] accepts no other, so an update would replace the fork with that app.
+pub const ENABLED: bool = false;
+
 const RELEASES: &str = "https://github.com/taylorotwell/tables/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

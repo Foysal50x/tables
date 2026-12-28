@@ -32,7 +32,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>Tables</string>
-  <key>CFBundleIdentifier</key><string>app.tables</string>
+  <key>CFBundleIdentifier</key><string>io.github.foysal50x.tables</string>
   <key>CFBundleExecutable</key><string>Tables</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundleIconName</key><string>Tables</string>

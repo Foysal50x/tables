@@ -863,3 +863,148 @@ fn a_press_connects_an_installed_app_and_another_disconnects_it() {
     assert!(!std::fs::read_to_string(&kept).unwrap().contains("Tables"));
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// Tables exactly as Tables 0.2.0 wrote them.
+const WRITTEN_BY_0_2_0: [&str; 6] = [
+    include_str!("../fixtures/v0.2.0/books.table"),
+    include_str!("../fixtures/v0.2.0/budget.table"),
+    include_str!("../fixtures/v0.2.0/empty.table"),
+    include_str!("../fixtures/v0.2.0/everything.table"),
+    include_str!("../fixtures/v0.2.0/mortgage.table"),
+    include_str!("../fixtures/v0.2.0/trip.table"),
+];
+
+/// Files that aren't tables this version can read.
+const UNREADABLE: [&str; 3] = [
+    include_str!("../fixtures/unreadable/cut-short.table"),
+    include_str!("../fixtures/unreadable/empty-file.table"),
+    include_str!("../fixtures/unreadable/newer.table"),
+];
+
+#[test]
+fn tables_from_0_2_0_are_saved_back_byte_for_byte() {
+    for text in WRITTEN_BY_0_2_0 {
+        let saved = store::Saved::parse(text).unwrap();
+        let (title, modified) = (saved.title.clone(), saved.modified);
+        let doc = Doc::new("id".into(), title, modified, saved.sheet());
+        assert_eq!(store::Saved::of(&doc).json(), text);
+    }
+}
+
+#[test]
+fn a_table_that_cannot_be_read_is_kept_and_mentioned() {
+    for text in UNREADABLE {
+        let mut prefs = Prefs::memory();
+        for (id, text) in [("good", WRITTEN_BY_0_2_0[0]), ("bad", text)] {
+            prefs.set(&format!("table.{id}"), text).unwrap();
+        }
+        prefs.set("tables", "good bad").unwrap();
+        let mut app = App::with(prefs);
+        assert_eq!((app.docs.len(), app.unreadable), (1, 1));
+
+        let mut tx = rune::Tx::default();
+        app.new_doc("Another", Default::default(), &mut tx);
+        app.delete_doc("good", &mut tx);
+        app.settle(&mut tx);
+        let ids: String = app.prefs.get("tables").unwrap();
+        assert!(ids.split(' ').any(|id| id == "bad"), "{ids}");
+        assert!(!ids.split(' ').any(|id| id == "good"), "{ids}");
+        assert_eq!(app.prefs.get::<String>("table.bad").unwrap(), text);
+    }
+}
+
+#[test]
+fn a_new_table_never_takes_the_place_of_one_that_cannot_be_read() {
+    let mut prefs = Prefs::memory();
+    prefs.set("table.first", UNREADABLE[0]).unwrap();
+    prefs.set("tables", "first").unwrap();
+    let mut app = App::with(prefs);
+    let mut tx = rune::Tx::default();
+    app.change(&mut tx, |s| s.enter(Pos::new(0, 0), "mine"));
+    app.settle(&mut tx);
+    assert_eq!(
+        app.prefs.get::<String>("table.first").unwrap(),
+        UNREADABLE[0]
+    );
+}
+
+#[test]
+fn a_deleted_table_that_cannot_be_read_is_kept_its_full_time() {
+    let mut prefs = Prefs::memory();
+    let now = 100 * store::KEEP_MS;
+    prefs.set("table.bad", UNREADABLE[2]).unwrap();
+    prefs.set("deleted", &format!("bad:{}", now - 1)).unwrap();
+    for _ in 0..2 {
+        assert!(store::load_deleted(&mut prefs, now).is_empty());
+        assert!(prefs.get::<String>("table.bad").is_some());
+    }
+    store::load_deleted(&mut prefs, now + store::KEEP_MS);
+    assert!(prefs.get::<String>("table.bad").is_none());
+    assert_eq!(prefs.get::<String>("deleted").unwrap(), "");
+}
+
+#[test]
+fn the_fork_never_shares_data_or_updates_with_the_official_app() {
+    assert_ne!(crate::app::APP_ID, "app.tables");
+    let script = include_str!("../scripts/mac-app.sh");
+    let id = format!(
+        "<key>CFBundleIdentifier</key><string>{}</string>",
+        crate::app::APP_ID
+    );
+    assert!(script.contains(&id));
+    #[cfg(unix)]
+    assert!(!std::hint::black_box(crate::update::ENABLED));
+}
+
+/// Prints how long everyday work takes on repeatable sheets. See docs/baseline.md.
+#[test]
+#[ignore = "a measurement, run by hand"]
+fn measure() {
+    use std::time::Instant;
+
+    use crate::engine::{Calc, Sheet};
+
+    let time = |what: &str, f: &mut dyn FnMut()| {
+        f();
+        let mut ms: Vec<f64> = (0..21)
+            .map(|_| {
+                let start = Instant::now();
+                f();
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        println!("{what}: median {:.2} ms, slowest {:.2} ms", ms[10], ms[20]);
+    };
+    for rows in [200, 2_000, 10_000] {
+        let mut sheet = Sheet::default();
+        for r in 0..rows {
+            let n = r + 1;
+            let total = if r == 0 {
+                "=C1".into()
+            } else {
+                format!("=D{r}+C{n}")
+            };
+            for (c, input) in [n.to_string(), "$2.50".into(), format!("=A{n}*B{n}"), total]
+                .iter()
+                .enumerate()
+            {
+                sheet.enter(Pos::new(c as u32, r), input);
+            }
+        }
+        let doc = Doc::new("m".into(), "Measured".into(), 0, sheet);
+        let json = store::Saved::of(&doc).json();
+        println!("{rows} rows, {} cells, {} bytes", rows * 4, json.len());
+        let mut calc = Calc::default();
+        time("  recalculate", &mut || calc.run(&doc.sheet, 46_000.0));
+        time("  write", &mut || {
+            std::hint::black_box(store::Saved::of(&doc).json());
+        });
+        time("  read", &mut || {
+            std::hint::black_box(store::Saved::parse(&json).unwrap().sheet());
+        });
+    }
+    time("open the app on its samples", &mut || {
+        std::hint::black_box(App::with(Prefs::memory()));
+    });
+}

@@ -113,7 +113,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && update::ENABLED {
         // Without a menu named, it goes under About in the app's own.
         let updates = MenuItem::new("Check for Updates…", |s: &mut App, _| s.updates.check());
         return std::iter::once(updates).chain(items).collect();
@@ -133,7 +133,7 @@ pub fn start() {
             {
                 mcp::listen(handle.clone());
                 connect::start(handle.clone());
-                if cfg!(target_os = "macos") {
+                if cfg!(target_os = "macos") && update::ENABLED {
                     update::start(handle.clone());
                 }
             }

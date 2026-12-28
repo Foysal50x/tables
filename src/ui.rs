@@ -277,6 +277,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
     ];
     #[cfg(not(unix))]
     let footer = [Some(bottom)];
+    let footer = [unreadable(app, t)].into_iter().chain(footer);
     // Spaced so one button's hover never touches the next, and clear of the window's round corner.
     let footer = col()
         .w_full()
@@ -301,6 +302,28 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                 .child(footer),
         )
         .child(el().w(hair).h_full().fill(t.edge))
+}
+
+/// Says that some saved tables aren't in the list, and that they're safe.
+fn unreadable(app: &App, t: &Theme) -> Option<El> {
+    let shown = match app.unreadable {
+        0 => return None,
+        1 => "1 table can’t be read".to_string(),
+        n => format!("{n} tables can’t be read"),
+    };
+    let why = "Damaged, or from a newer version of Tables. Kept as saved.";
+    Some(
+        col()
+            .key("unreadable")
+            .role("status")
+            .label(format!("{shown}. {why}"))
+            .mx(LIST_PAD)
+            .px(10.0)
+            .py(6.0)
+            .gap(2.0)
+            .child(text(shown).font(font(12.0, 600.0)).color(t.danger))
+            .child(text(why).font(font(12.0, 400.0)).color(t.muted).wrap()),
+    )
 }
 
 fn footer_button(

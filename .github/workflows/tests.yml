@@ -3,6 +3,7 @@ name: Tests
 on:
   push:
     branches: [main]
+  pull_request:
 
 permissions:
   contents: read
@@ -17,6 +18,18 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked
+
+  lint:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo check --locked --lib --target wasm32-unknown-unknown
 
   # Leaves compiled dependencies for releases, which can read main's cache but not another tag's.
   build:
