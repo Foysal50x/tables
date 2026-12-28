@@ -878,7 +878,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 7] = [
+const UNREADABLE: [&str; 10] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -886,6 +886,9 @@ const UNREADABLE: [&str; 7] = [
     include_str!("../fixtures/unreadable/last-sheet-id.table"),
     include_str!("../fixtures/unreadable/no-sheets.table"),
     include_str!("../fixtures/unreadable/same-sheet-twice.table"),
+    include_str!("../fixtures/unreadable/rules-in-version-2.table"),
+    include_str!("../fixtures/unreadable/backward-rule.table"),
+    include_str!("../fixtures/unreadable/newer-rule.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -1769,6 +1772,26 @@ fn measure() {
     let sheet = plan.sheet(usize::MAX);
     let mut calc = crate::engine::Calc::default();
     calc.run(&[("", &sheet)], 46_000.0);
+    {
+        use crate::engine::highlight::{Limit, Marks, Rule, Test};
+        use crate::engine::{Rect, Tint};
+        for (what, test) in [
+            ("above", Test::Above(Limit::Value("500".into()))),
+            ("contains", Test::Contains("99".into())),
+            ("duplicates", Test::Duplicate),
+        ] {
+            let mut sheet = sheet.clone();
+            sheet.set_rules(vec![Rule {
+                range: Rect::new(Pos::new(0, 0), Pos::new(3, 99_999)),
+                test,
+                fill: Tint::Red,
+                row: false,
+            }]);
+            time(&format!("highlight {what} in 400,000 cells"), &mut || {
+                std::hint::black_box(Marks::new(&sheet, calc.on(0), 46_000.0));
+            });
+        }
+    }
     let mut plan = plan;
     time("find them all in a sheet that has them", &mut || {
         let a = crate::engine::append::Append::new(&mut plan, &sheet, calc.on(0));
@@ -2467,5 +2490,178 @@ mod appending {
         w.click("import-go");
         w.frames(2);
         assert!(w.rt.find("import-error").is_some());
+    }
+}
+
+mod highlighting {
+    use super::*;
+    use crate::engine::Tint;
+    use crate::store::Saved;
+
+    /// A table with a kept heading row, spending in A and a budget in B.
+    fn budget() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Spent\tBudget\n5\t10\n12\t10\n30\t40");
+        w.frames(2);
+        w.run("header");
+        w.click_cell("A2");
+        w
+    }
+
+    fn fill(w: &Window, name: &str) -> Option<Tint> {
+        w.rt.state.drawn_style(pos(name)).fill
+    }
+
+    fn filled(w: &Window) -> String {
+        let all = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "C3"];
+        let on = all.into_iter().filter(|n| fill(w, n).is_some());
+        on.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_rule_fills_cells_and_follows_what_they_hold() {
+        let mut w = budget();
+        w.run("highlight");
+        w.keys("10\n");
+        assert!(w.rt.state.highlighting.is_none());
+        assert_eq!(filled(&w), "A3 A4");
+        // Rows added later are looked at too, and the rule wins over a fill picked by hand.
+        w.click_cell("A5");
+        w.keys("99\n");
+        w.click_cell("A2");
+        w.keys("11\n");
+        assert_eq!(filled(&w), "A2 A3 A4 A5");
+        for _ in 0..3 {
+            w.cmd('z');
+        }
+        assert_eq!(filled(&w), "");
+        assert!(w.rt.state.doc().is_plain());
+    }
+
+    #[test]
+    fn a_column_is_compared_with_by_its_heading_over_the_whole_row() {
+        let mut w = budget();
+        w.run("highlight");
+        w.keys("budget");
+        w.click("rule-row");
+        w.click("rule-Green");
+        w.click("rule-save");
+        assert_eq!(filled(&w), "A3 B3");
+        assert_eq!(fill(&w, "B3"), Some(Tint::Green));
+        w.run("highlight");
+        assert!(w.rt.find("rule-0").is_some());
+        // Changing it keeps one rule.
+        w.click("rule-0");
+        assert_eq!(w.rt.state.rule_text.text, "Budget");
+        importing::choose(&mut w, "rule-kind", "1");
+        w.click("rule-save");
+        assert_eq!(filled(&w), "A2 A4 B2 B4");
+        assert_eq!(w.rt.state.sheet().rules().len(), 1);
+        w.run("highlight");
+        w.click("rule-remove-0");
+        assert_eq!(filled(&w), "");
+        assert!(w.rt.state.highlighting.is_some());
+        w.cmd('z');
+        assert_eq!(filled(&w), "", "the dialog has the keyboard");
+        w.click("rule-close");
+        w.cmd('z');
+        assert_eq!(filled(&w), "A2 A4 B2 B4");
+    }
+
+    #[test]
+    fn what_cannot_be_compared_is_said_and_changes_nothing() {
+        let mut w = budget();
+        w.run("highlight");
+        w.keys("lots\n");
+        assert!(w.rt.find("rule-trouble").is_some());
+        w.press(Key::Backspace, Mods::NONE);
+        assert!(w.rt.find("rule-trouble").is_none());
+        importing::choose(&mut w, "rule-kind", "2");
+        w.rt.state.rule_text = rune::TextEdit::new(" ");
+        w.click("rule-save");
+        assert!(w.rt.find("rule-trouble").is_some());
+        // Menus and pasting wait for the dialog.
+        w.rt.paste("7");
+        w.run("bold");
+        assert_eq!(w.input("A2"), "5");
+        w.press(Key::Escape, Mods::NONE);
+        assert!(w.rt.state.highlighting.is_none());
+        assert!(w.rt.state.sheet().rules().is_empty());
+    }
+
+    #[test]
+    fn dates_offer_overdue_and_text_offers_contains() {
+        let mut w = Window::blank();
+        w.rt.paste("Jan 5, 2020\tpaid late\nJan 5, 2090\tpaid");
+        w.frames(2);
+        w.click_cell("A1");
+        w.run("highlight");
+        assert!(w.rt.find("rule-text").is_none());
+        w.click("rule-save");
+        w.click_cell("B1");
+        w.run("highlight");
+        w.keys("LATE\n");
+        assert_eq!((fill(&w, "A1").is_some(), fill(&w, "A2")), (true, None));
+        assert_eq!((fill(&w, "B1").is_some(), fill(&w, "B2")), (true, None));
+    }
+
+    #[test]
+    fn rules_are_saved_in_a_form_of_their_own() {
+        let written = include_str!("../fixtures/v3/trip.table");
+        let saved = Saved::parse(written).unwrap();
+        let (title, modified) = (saved.title.clone(), saved.modified);
+        let mut doc = Doc::with_sheets("id".into(), title, modified, saved.sheets());
+        assert_eq!(Saved::of(&doc).json(), written);
+        assert!(!doc.is_plain());
+        // Without rules it is a table any version can read again.
+        doc.sheet_mut().grid.set_rules(Vec::new());
+        assert!(doc.is_plain());
+        assert!(!Saved::of(&doc).json().contains("version"));
+    }
+
+    #[test]
+    fn an_earlier_version_shows_and_restores_its_rules() {
+        let mut w = Window::blank();
+        // Both in the first save, which the next one keeps as a version.
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                for (row, input) in ["Spent", "5", "12", "30"].into_iter().enumerate() {
+                    s.enter(Pos::new(0, row as u32), input);
+                }
+                let saved = Saved::parse(include_str!("../fixtures/v3/trip.table")).unwrap();
+                s.set_rules(saved.sheets()[0].grid.rules().to_vec());
+            });
+        });
+        w.frames(60);
+        assert_eq!(filled(&w), "A3 A4");
+        w.run("highlight");
+        w.click("rule-remove-0");
+        w.click("rule-close");
+        w.frames(60);
+        assert_eq!(filled(&w), "");
+        importing::choose(&mut w, "more", "versions");
+        assert!(w.rt.state.viewing.is_some());
+        assert_eq!(filled(&w), "A3 A4");
+        // Its rules can only be looked at.
+        w.run("highlight");
+        assert!(w.rt.state.highlighting.is_none());
+        w.rt.update(|app, tx| app.restore_version(tx));
+        w.frames(2);
+        assert!(w.rt.state.viewing.is_none());
+        assert_eq!(filled(&w), "A3 A4");
+    }
+
+    #[test]
+    fn a_duplicated_sheet_keeps_its_rules_and_a_new_one_has_none() {
+        let mut w = budget();
+        w.frames(60);
+        w.run("highlight");
+        w.keys("10\n");
+        w.run("sheet-duplicate");
+        w.frames(2);
+        assert_eq!(filled(&w), "A3 A4");
+        w.run("sheet-new");
+        w.frames(2);
+        assert_eq!(filled(&w), "");
     }
 }

@@ -1,7 +1,7 @@
 //! Importing a CSV file: a look at what it will become, and the ways to correct that first.
 
-use rune::{Align, El, FileHandle, PopupItem, PopupMenu, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, DialogMetrics, Kit, ScrollBar};
+use rune::{Align, El, FileHandle, PopupItem, PopupMenu, Tx, col, el, row, text};
+use rune_kit::{Dialog, Kit, ScrollBar};
 
 use crate::app::{App, now_serial};
 use crate::engine::append::{Append, Goes};
@@ -10,7 +10,7 @@ use crate::engine::value::grouped;
 use crate::engine::{Calc, Pos, Results, Sheet, Value, col_name};
 use crate::grid;
 use crate::store::{Doc, NamedSheet, SheetId};
-use crate::theme::{Theme, font, icons, text_width};
+use crate::theme::{Theme, font, text_width};
 use crate::ui;
 
 /// How many cells the preview draws at most, in how many rows.
@@ -298,26 +298,8 @@ const GO: &str = "import-go";
 
 pub fn dialog(app: &App, t: &Theme, kit: &Kit, hair: f32, layer: &mut Vec<El>) {
     let Some(import) = &app.importing else { return };
-    let mut kit = kit.clone();
-    kit.c.text_base = t.text;
-    kit.metrics.dialog = Some(DialogMetrics {
-        radius: 12.0,
-        fill: Some(t.panel),
-        border_width: if t.dark { 1.0 } else { 0.0 },
-        border_color: Some(t.edge),
-        ..DialogMetrics::kit(&kit)
-    });
-    let push = |key: &str, label: &str, is_main: bool| {
-        ui::button(t, key, label)
-            .h(28.0)
-            .px(14.0)
-            .fill(if is_main { t.accent } else { t.field })
-            .child(
-                text(label.to_string())
-                    .font(font(13.0, 500.0))
-                    .color(if is_main { t.on_accent } else { t.text }),
-            )
-    };
+    let kit = ui::dialog_kit(kit, t);
+    let push = |key: &str, label: &str, is_main: bool| ui::push(t, key, label, is_main);
     let close = |s: &mut App| s.importing = None;
     let dialog = |title: String| {
         Dialog::new("import", title)
@@ -391,55 +373,12 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, hair: f32, layer: &mut Vec<El>) {
 fn preview(ready: &Ready, sheet: Option<&Sheet>, t: &Theme, kit: &Kit, hair: f32) -> El {
     let plan = &ready.plan;
     let small = |s: String| text(s).font(font(12.0, 400.0)).color(t.muted);
-    let picker = |key: String, label: String, shown: &str| {
-        ui::button(t, &key, &label)
-            .h(24.0)
-            .pl(8.0)
-            .pr(4.0)
-            .gap(2.0)
-            .fill(t.field)
-            .child(
-                row()
-                    .gap(2.0)
-                    .items_center()
-                    .child(
-                        text(shown.to_string())
-                            .font(font(12.0, 500.0))
-                            .color(t.text),
-                    )
-                    .child(icon(&icons::CHEVRON, 14.0).color(t.muted)),
-            )
-    };
+    let picker = |key: String, label: String, shown: &str| ui::picker(t, &key, &label, shown);
     let separator = (SEPARATORS.iter())
         .find(|(s, _)| *s == plan.separator)
         .map_or("", |(_, name)| *name);
     let header = plan.header;
-    let check = |key: &str, label: &str, on: bool| {
-        let mark = el()
-            .size(16.0, 16.0)
-            .center()
-            .radius(4.0)
-            .fill(if on { t.accent } else { t.field })
-            .children(on.then(|| icon(&icons::CHECK, 12.0).color(t.on_accent)));
-        row()
-            .key(key.to_string())
-            .role("checkbox")
-            .label(label.to_string())
-            .checked(on)
-            .focusable(true)
-            .h(24.0)
-            .px(6.0)
-            .gap(6.0)
-            .items_center()
-            .radius(7.0)
-            .hover(t.hover)
-            .child(mark)
-            .child(
-                text(label.to_string())
-                    .font(font(12.0, 400.0))
-                    .color(t.text),
-            )
-    };
+    let check = |key: &str, label: &str, on: bool| ui::check(t, key, label, on);
     let size = match &ready.append {
         Some(a) if a.known > 0 => format!(
             "{} to add, {} already there",

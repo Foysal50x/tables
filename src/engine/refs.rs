@@ -63,6 +63,38 @@ impl Rect {
         self.min == self.max
     }
 
+    /// Follows its cells as rows or columns are inserted or deleted. A side at the last row or
+    /// column a sheet can have stays there. `None` when every cell is gone.
+    pub fn spliced(&self, edit: Splice) -> Option<Self> {
+        let (lo, hi, max) = if edit.cols {
+            (self.min.col, self.max.col, MAX_COLS)
+        } else {
+            (self.min.row, self.max.row, MAX_ROWS)
+        };
+        let is_open = hi + 1 == max;
+        let first = if is_open && lo == 0 {
+            0
+        } else {
+            edit.moved(lo).unwrap_or(edit.at)
+        };
+        let last = if is_open {
+            hi
+        } else {
+            // Before the cells deleted with it, if any are left.
+            (edit.moved(hi).or(edit.at.checked_sub(1))?).min(max - 1)
+        };
+        if first > last {
+            return None;
+        }
+        let mut r = *self;
+        if edit.cols {
+            (r.min.col, r.max.col) = (first, last);
+        } else {
+            (r.min.row, r.max.row) = (first, last);
+        }
+        Some(r)
+    }
+
     /// Every position, row by row.
     pub fn iter(&self) -> impl Iterator<Item = Pos> + use<> {
         let r = *self;

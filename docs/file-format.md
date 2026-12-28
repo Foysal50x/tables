@@ -15,6 +15,17 @@ Each table is one JSON text, kept in the app's saved data and, with a linked fol
 - Sheet IDs are numbers that never change and are not reused while the undo history remembers them. Names are unique, ignoring case.
 - The visible sheet, selections and scroll positions are never saved.
 
+## Highlight rules
+
+A table where any sheet has highlight rules is saved as version 3, which is version 2 with `rules` in the sheets that have them. A table with one sheet takes this form too. It goes back to its older form when the last rule is removed.
+
+`rules: [{range: [0, 1, 0, 99999], test: {"Above": {"Value": "500"}}, fill: "Red", row: false}]`
+
+- `range` is the first column and row, then the last ones, counted from 0. A range that ends at row 99999 or column 701 is a whole column or row, and stays whole when rows or columns are inserted.
+- `test` is `{"Above": limit}`, `{"Below": limit}`, `{"Contains": "text"}`, `"Duplicate"` or `"Overdue"`. A limit is `{"Value": "500"}`, as typed in a cell, or `{"Column": 2}`, the same row's value in that column.
+- `row` fills the whole row. Where rules overlap, the first one wins, and any rule wins over a cell's own `fill`.
+- Versions from before there were rules refuse a table that has them and leave its file alone.
+
 ## Formulas
 
 A formula is kept as it was typed, with other sheets by name: `=SUM(Income!B2:B9)`, `='Project Costs'!C5`. The app rewrites the name in every formula when the sheet is renamed. This is not a new form: a table with one sheet can hold such a formula and is still saved the old way. v0.2.0 shows #ERROR! in that cell and keeps its text.
@@ -35,4 +46,4 @@ A version is a table's saved text from before a later save replaced it, in the s
 
 ## Files it refuses
 
-An unknown version, an unknown field, no sheets, two sheets with one ID or name, or a sheet ID above 9223372036854775807. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.
+An unknown version, an unknown field, no sheets, two sheets with one ID or name, a sheet ID above 9223372036854775807, more than 20 rules on a sheet, or a rule that makes no sense. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.

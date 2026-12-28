@@ -5,6 +5,7 @@ pub mod date;
 pub mod delimited;
 pub mod eval;
 pub mod functions;
+pub mod highlight;
 pub mod import;
 pub mod parse;
 pub mod refs;

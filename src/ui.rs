@@ -5,7 +5,7 @@ use rune::{
     Align, Color, Cx, El, Icon, LocalTime, PointerPress, PopupItem, PopupMenu, ScrollSpec, Shadow,
     Side, Spring, Tx, col, el, icon, row, text, text_input,
 };
-use rune_kit::{Kit, Menu, MenuMetrics, ScrollBar};
+use rune_kit::{DialogMetrics, Kit, Menu, MenuMetrics, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Popover, now_ms, now_serial};
@@ -14,6 +14,7 @@ use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
 use crate::find;
 use crate::grid;
+use crate::highlight;
 use crate::import;
 use crate::sheets;
 use crate::store::{self, Doc};
@@ -90,6 +91,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     }
     let mut layer = Vec::new();
     import::dialog(app, &t, &kit, hair, &mut layer);
+    highlight::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();
@@ -125,6 +127,81 @@ pub fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: 
     let b =
         button(t, key, label).child(icon(glyph, 18.0).color(if on { t.accent } else { t.muted }));
     if on { b.fill(on_fill(t)) } else { b }
+}
+
+/// The look of the app's dialogs.
+pub fn dialog_kit(kit: &Kit, t: &Theme) -> Kit {
+    let mut kit = kit.clone();
+    kit.c.text_base = t.text;
+    kit.metrics.dialog = Some(DialogMetrics {
+        radius: 12.0,
+        fill: Some(t.panel),
+        border_width: if t.dark { 1.0 } else { 0.0 },
+        border_color: Some(t.edge),
+        ..DialogMetrics::kit(&kit)
+    });
+    kit
+}
+
+/// A button at the foot of a dialog.
+pub fn push(t: &Theme, key: &str, label: &str, is_main: bool) -> El {
+    button(t, key, label)
+        .h(28.0)
+        .px(14.0)
+        .fill(if is_main { t.accent } else { t.field })
+        .child(
+            text(label.to_string())
+                .font(font(13.0, 500.0))
+                .color(if is_main { t.on_accent } else { t.text }),
+        )
+}
+
+/// A button that opens a menu to choose from, showing what is chosen.
+pub fn picker(t: &Theme, key: &str, label: &str, shown: &str) -> El {
+    button(t, key, label)
+        .h(24.0)
+        .pl(8.0)
+        .pr(4.0)
+        .gap(2.0)
+        .fill(t.field)
+        .child(
+            row()
+                .gap(2.0)
+                .items_center()
+                .child(
+                    text(shown.to_string())
+                        .font(font(12.0, 500.0))
+                        .color(t.text),
+                )
+                .child(icon(&icons::CHEVRON, 14.0).color(t.muted)),
+        )
+}
+
+pub fn check(t: &Theme, key: &str, label: &str, on: bool) -> El {
+    let mark = el()
+        .size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        .fill(if on { t.accent } else { t.field })
+        .children(on.then(|| icon(&icons::CHECK, 12.0).color(t.on_accent)));
+    row()
+        .key(key.to_string())
+        .role("checkbox")
+        .label(label.to_string())
+        .checked(on)
+        .focusable(true)
+        .h(24.0)
+        .px(6.0)
+        .gap(6.0)
+        .items_center()
+        .radius(7.0)
+        .hover(t.hover)
+        .child(mark)
+        .child(
+            text(label.to_string())
+                .font(font(12.0, 400.0))
+                .color(t.text),
+        )
 }
 
 /// The fill of a button that is on, in the toolbar and the sidebar's footer.
@@ -1390,10 +1467,10 @@ fn palette(app: &App, t: &Theme, p: Popover) -> El {
         )
 }
 
-const SWATCH: f32 = 22.0;
+pub const SWATCH: f32 = 22.0;
 
 /// Marks the chosen swatch with a ring that stands off it on the panel, so it shows on any colour.
-fn chosen_ring(e: El, t: &Theme, check: Color) -> El {
+pub fn chosen_ring(e: El, t: &Theme, check: Color) -> El {
     e.box_shadow(Shadow {
         spread: 4.0,
         color: t.accent,
