@@ -28,6 +28,7 @@ mod ui;
 mod ui_tests;
 #[cfg(unix)]
 mod update;
+mod versions;
 
 use app::App;
 use rune::{AppSpec, Titlebar, Tx};

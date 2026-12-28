@@ -19,6 +19,7 @@ use crate::sheets;
 use crate::store::{self, Doc};
 use crate::swipe;
 use crate::theme::{PACE, Theme, font, icons, theme};
+use crate::versions;
 
 pub const BAR_H: f32 = 52.0;
 const SIDEBAR_W: f32 = 248.0;
@@ -49,7 +50,10 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(t.bg)
-        .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
+        .child(match &app.viewing {
+            Some(v) => versions::bar(app, v, &t, if app.sidebar { 0.0 } else { lights }),
+            None => toolbar(app, &t, if app.sidebar { 0.0 } else { lights }),
+        })
         .child(formula_bar(app, &t, hair))
         .children(app.finder.open.then(|| find::bar(app, &t, hair)))
         .child(grid::view(app, &t, &kit, hair))
@@ -730,7 +734,7 @@ fn grid_words(app: &App, d: &Doc, open: bool) -> Vec<String> {
         .collect();
     // Only the open table has results; another needs its own only when formulas fill column A.
     let own;
-    let calc = if open {
+    let calc = if open && app.viewing.is_none() {
         Some(app.book.on(0))
     } else if cells
         .iter()
@@ -766,19 +770,31 @@ fn today() -> f64 {
     local_serial(now_ms())
 }
 
+fn clock(ms: i64) -> String {
+    let l = LocalTime::at(ms);
+    format!(
+        "{}:{:02} {}",
+        (l.hour + 11) % 12 + 1,
+        l.minute,
+        if l.hour < 12 { "AM" } else { "PM" }
+    )
+}
+
+/// The day and the time of an earlier version.
+pub fn moment(ms: i64, dates: Order) -> String {
+    let today = today();
+    if local_serial(ms) >= today {
+        format!("Today, {}", clock(ms))
+    } else {
+        format!("{}, {}", when(ms, today, dates), clock(ms))
+    }
+}
+
 /// The time today, then Yesterday, the weekday, and the date, as Notes dates its list.
 fn when(ms: i64, today: f64, dates: Order) -> String {
     let day = local_serial(ms);
     match (today - day) as i64 {
-        ..=0 => {
-            let l = LocalTime::at(ms);
-            format!(
-                "{}:{:02} {}",
-                (l.hour + 11) % 12 + 1,
-                l.minute,
-                if l.hour < 12 { "AM" } else { "PM" }
-            )
-        }
+        ..=0 => clock(ms),
         1 => "Yesterday".into(),
         2..=6 => date::pattern(day, "dddd").unwrap_or_default(),
         _ => {

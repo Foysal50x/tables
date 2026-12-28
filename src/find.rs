@@ -351,7 +351,7 @@ pub fn bar(app: &App, t: &Theme, hair: f32) -> rune::El {
         .w_full()
         .py(3.0)
         .child(find)
-        .child(replace)
+        .children(app.viewing.is_none().then_some(replace))
         .child(el().w_full().h(hair).fill(t.edge))
         .instant_changes()
 }

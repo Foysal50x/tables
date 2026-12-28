@@ -524,7 +524,7 @@ fn used(sheet: &Sheet) -> Option<Rect> {
 /// Runs `f` with a sheet and the current results of its whole table.
 fn with_results<T>(app: &App, i: usize, k: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T {
     let sheet = &app.docs[i].sheets[k].grid;
-    if i == app.open {
+    if i == app.open && app.viewing.is_none() {
         return f(sheet, &app.book);
     }
     let mut calc = Calc::default();

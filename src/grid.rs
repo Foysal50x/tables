@@ -300,6 +300,9 @@ fn fill_target(src: Rect, p: Pos) -> Rect {
 }
 
 fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
+    if app.viewing.is_some() {
+        return;
+    }
     let src = app.sel().rect();
     let p = cell_at(app, d.window[0], d.window[1], Zone::Body);
     match d.phase {
@@ -321,6 +324,9 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
 }
 
 fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
+    if app.viewing.is_some() {
+        return;
+    }
     match d.phase {
         Phase::Down if d.clicks == 2 => {
             let w = fitted_width(app, col);
@@ -741,6 +747,9 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
 /// Where the fill handle goes: the selection's bottom-right cell, unless a cell is open or the
 /// selection reaches the last row or column.
 fn handle_corner(app: &App) -> Option<Pos> {
+    if app.viewing.is_some() {
+        return None;
+    }
     let r = app.sel().rect();
     let whole = r.max.row + 1 == app.sheet().rows() || r.max.col + 1 == app.sheet().cols();
     (app.editing.is_none() && !whole).then_some(r.max)

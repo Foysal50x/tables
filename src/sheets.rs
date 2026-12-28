@@ -93,6 +93,9 @@ impl App {
             return false;
         };
         let len = self.doc().sheets.len();
+        if self.viewing.is_some() && !matches!(command, "sheet-next" | "sheet-previous") {
+            return false;
+        }
         match command {
             "sheet-new" => self.new_sheet("", Sheet::default(), tx),
             "sheet-rename" => self.begin_naming(id, tx),
@@ -114,6 +117,9 @@ impl App {
     }
 
     fn move_sheet(&mut self, k: usize, to: usize, tx: &mut Tx) {
+        if self.viewing.is_some() {
+            return;
+        }
         let id = self.doc().sheets[k].id;
         self.settle(tx);
         self.move_sheet_at(self.open, k, to, tx);
@@ -165,7 +171,7 @@ impl App {
 
     /// Turns a sheet's tab into a field for its name.
     fn begin_naming(&mut self, id: SheetId, tx: &mut Tx) {
-        if self.naming == Some(id) || !self.may_have_sheets() {
+        if self.viewing.is_some() || self.naming == Some(id) || !self.may_have_sheets() {
             return;
         }
         self.settle(tx);
@@ -269,6 +275,7 @@ pub fn strip(app: &App, t: &Theme, hair: f32) -> El {
     let add = ui::icon_button(t, "sheet-add", "New Sheet", &icons::PLUS, false)
         .h(TAB_H)
         .on_press(ui::command("sheet-new"));
+    let add = app.viewing.is_none().then_some(add);
     let mut bar = row()
         .key("sheet-strip")
         .w_full()
@@ -277,7 +284,7 @@ pub fn strip(app: &App, t: &Theme, hair: f32) -> El {
         .gap(4.0)
         .px(8.0)
         .child(scroller)
-        .child(add);
+        .children(add);
     if doc.sheets.len() > 1 {
         let all = ui::icon_button(t, "sheet-list", "All Sheets", &icons::CHEVRON, false)
             .h(TAB_H)
@@ -316,6 +323,9 @@ fn sheet_tab(t: &Theme, tab: TabStripItemState, id: SheetId) -> El {
         )
         .on_double_press(move |s: &mut App, tx: &mut Tx| s.begin_naming(id, tx))
         .on_secondary_press(move |s: &mut App, at: PointerPress, tx: &mut Tx| {
+            if s.viewing.is_some() {
+                return;
+            }
             tx.popup_menu(s.sheet_menu(id), at, move |s: &mut App, picked, tx| {
                 if let Some(command) = picked {
                     s.sheet_command(command, id, tx);

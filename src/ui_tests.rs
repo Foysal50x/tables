@@ -2056,7 +2056,7 @@ mod importing {
         w.frames(3);
     }
 
-    fn choose(w: &mut Window, button: &str, item: &str) {
+    pub(super) fn choose(w: &mut Window, button: &str, item: &str) {
         w.click(button);
         if rune::popup_menu_supported() {
             w.rt.resolve_popup(Some(item)).unwrap();
@@ -2176,5 +2176,176 @@ mod importing {
         w.frames(2);
         assert!(w.rt.state.importing.is_none());
         assert_eq!(w.shown("B2"), "2");
+    }
+}
+
+mod versions {
+    use super::*;
+    use crate::store::Saved;
+
+    /// A blank window whose table held `before` ten minutes ago and holds `now`, both saved.
+    fn edited(before: &str, now: &str) -> Window {
+        let mut w = Window::blank();
+        w.click_cell("A1");
+        w.keys(before);
+        w.frames(60);
+        // The first save of a new table replaced nothing, so the next one keeps a version.
+        w.click_cell("A1");
+        w.keys(now);
+        w.frames(60);
+        w
+    }
+
+    fn shown(w: &Window, name: &str) -> String {
+        let app = &w.rt.state;
+        app.calc().display(app.sheet(), pos(name))
+    }
+
+    fn more(w: &mut Window, id: &'static str) {
+        importing::choose(w, "more", id);
+    }
+
+    fn count(w: &Window) -> usize {
+        let app = &w.rt.state;
+        crate::versions::list(&app.prefs, &app.docs[app.open].id).len()
+    }
+
+    #[test]
+    fn a_version_is_looked_at_and_left_without_changing_anything() {
+        let mut w = edited("5\n=A1*2\n", "7\n");
+        assert_eq!((shown(&w, "A2"), count(&w)), ("14".into(), 1));
+        let revision = w.rt.state.doc().revision;
+        more(&mut w, "versions");
+        assert!(w.rt.state.viewing.is_some());
+        assert_eq!(shown(&w, "A2"), "10");
+        // Every way to change a cell or a sheet.
+        w.click_cell("A1");
+        w.keys("9\n");
+        w.press(Key::Backspace, Mods::NONE);
+        for c in ['b', 'x', 'v', 'z', 'd'] {
+            w.cmd(c);
+        }
+        w.press(Key::Command('n'), Mods::CMD | Mods::SHIFT);
+        w.frames(60);
+        assert!(w.rt.find("sheet-add").is_none() && w.rt.find("fill-handle").is_none());
+        assert_eq!(
+            (shown(&w, "A1"), shown(&w, "A2")),
+            ("5".into(), "10".into())
+        );
+        assert_eq!(w.rt.state.docs[w.rt.state.open].revision, revision);
+        w.press(Key::Escape, Mods::NONE);
+        w.frames(3);
+        assert!(w.rt.state.viewing.is_none());
+        assert_eq!(shown(&w, "A2"), "14");
+    }
+
+    #[test]
+    fn restoring_is_undone_and_keeps_what_it_replaced() {
+        let mut w = edited("old\n", "new\n");
+        w.click("title");
+        w.keys("Named later\n");
+        more(&mut w, "versions");
+        w.click("version-restore");
+        assert_eq!(shown(&w, "A1"), "old");
+        assert_eq!(
+            (w.rt.state.doc().title.as_str(), count(&w)),
+            ("Named later", 2)
+        );
+        w.cmd('z');
+        assert_eq!(shown(&w, "A1"), "new");
+        // Also after quitting, which forgets what can be undone.
+        w.press(Key::Command('z'), Mods::CMD | Mods::SHIFT);
+        more(&mut w, "versions");
+        assert_eq!(shown(&w, "A1"), "new");
+        w.click("version-older");
+        assert_eq!(shown(&w, "A1"), "old");
+        w.click("version-newer");
+        w.click("version-done");
+        assert_eq!(shown(&w, "A1"), "old");
+    }
+
+    #[test]
+    fn cells_copied_from_a_version_paste_with_their_formulas() {
+        let mut w = edited("5\n=A1*2\n", "7\n");
+        more(&mut w, "versions");
+        w.click_cell("A2");
+        w.cmd('c');
+        w.press(Key::Escape, Mods::NONE);
+        w.frames(3);
+        w.click_cell("B2");
+        w.cmd('v');
+        w.frames(3);
+        let app = &w.rt.state;
+        assert_eq!(app.sheet().input(pos("B2")), "=B1*2");
+        assert_eq!(app.sheet().input(pos("A1")), "7");
+    }
+
+    #[test]
+    fn a_version_brings_back_a_deleted_sheet() {
+        let mut w = Window::blank();
+        w.click("sheet-add");
+        w.keys("kept\n");
+        w.frames(60);
+        let id = w.rt.state.doc().sheet().id;
+        w.rt.update(|s: &mut App, tx| {
+            s.edit_at(s.open, id, tx, |d| d.remove_sheet(1));
+        });
+        w.frames(60);
+        assert_eq!(w.rt.state.doc().sheets.len(), 1);
+        more(&mut w, "versions");
+        assert_eq!(w.rt.state.doc().sheets.len(), 2);
+        w.click("version-restore");
+        assert_eq!(w.rt.state.docs[0].sheets.len(), 2);
+        assert_eq!(w.rt.state.docs[0].sheets[1].grid.input(pos("A1")), "kept");
+    }
+
+    #[test]
+    fn an_edit_elsewhere_while_looking_reaches_the_table_not_the_version() {
+        let mut w = edited("old\n", "new\n");
+        more(&mut w, "versions");
+        w.rt.update(|s: &mut App, tx| {
+            s.change_at(s.open, 0, tx, |g| g.enter(Pos::new(1, 0), "agent"));
+        });
+        w.frames(60);
+        assert_eq!(
+            (shown(&w, "A1"), shown(&w, "B1")),
+            ("old".into(), String::new())
+        );
+        // Restoring keeps that edit as a version too.
+        w.click("version-restore");
+        assert_eq!(w.rt.state.docs[0].sheets[0].grid.input(pos("B1")), "");
+        more(&mut w, "versions");
+        assert_eq!(
+            (shown(&w, "A1"), shown(&w, "B1")),
+            ("new".into(), "agent".into())
+        );
+    }
+
+    #[test]
+    fn choosing_a_table_or_making_one_leaves_the_version() {
+        let mut w = edited("old\n", "new\n");
+        let open = w.rt.state.doc().id.clone();
+        more(&mut w, "versions");
+        w.click(&format!("table-{open}"));
+        assert!(w.rt.state.viewing.is_none());
+        assert_eq!(shown(&w, "A1"), "new");
+        more(&mut w, "versions");
+        w.click("new");
+        assert!(w.rt.state.viewing.is_none());
+        assert_eq!(shown(&w, "A1"), "");
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn what_a_synced_copy_replaces_is_kept_however_soon() {
+        let mut w = edited("old\n", "mine\n");
+        let (id, kept) = (w.rt.state.doc().id.clone(), count(&w));
+        let mut theirs = Saved::of(w.rt.state.doc()).json();
+        theirs = theirs.replace("mine", "theirs");
+        w.rt.update(|s: &mut App, tx| s.take(&id, Saved::parse(&theirs).unwrap(), tx));
+        w.frames(3);
+        assert_eq!((shown(&w, "A1"), count(&w)), ("theirs".into(), kept + 1));
+        more(&mut w, "versions");
+        assert_eq!(shown(&w, "A1"), "mine");
     }
 }

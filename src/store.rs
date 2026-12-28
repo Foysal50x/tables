@@ -11,9 +11,11 @@ use std::{
 use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
+use crate::app::now_ms;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
+use crate::versions;
 
 /// Names a sheet for as long as its workbook lives, however it's renamed or moved.
 pub type SheetId = u64;
@@ -91,6 +93,8 @@ pub struct Doc {
     pub redo: Vec<Step>,
     /// Rises with every change, so a plan made against an older version can be told apart.
     pub revision: u64,
+    /// When it was opened or made. Undo goes no further back.
+    since: i64,
 }
 
 /// A whole workbook as it was. Sheets share their cells until one changes, so keeping many of
@@ -137,6 +141,7 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
             revision: 0,
+            since: now_ms(),
         }
     }
 
@@ -188,7 +193,6 @@ impl Doc {
     }
 
     /// Whether it is saved in the form older versions can read.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_plain(&self) -> bool {
         matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name))
     }
@@ -459,6 +463,25 @@ impl Saved {
         self.sheets.iter().any(|s| s.id == id)
     }
 
+    fn is_empty(&self) -> bool {
+        self.sheets.iter().all(|s| s.cells.is_empty())
+    }
+
+    /// Whether two have the same sheets, whatever their names and dates.
+    fn has_same_sheets(&self, other: &Self) -> bool {
+        let bare = |s: &Self| {
+            let sheets = s.sheets.clone();
+            let (title, modified) = (String::new(), 0);
+            Self {
+                title,
+                modified,
+                sheets,
+            }
+            .json()
+        };
+        bare(self) == bare(other)
+    }
+
     pub fn json(&self) -> String {
         let (title, modified) = (self.title.as_str(), self.modified);
         if self.is_single() {
@@ -525,15 +548,43 @@ fn single_key(id: &str) -> String {
 }
 
 pub fn save(prefs: &mut Prefs, doc: &Doc) -> bool {
+    let now = now_ms();
+    let is_due = versions::is_due(prefs, &doc.id, now, doc.since);
+    write(prefs, doc, is_due.then_some(now))
+}
+
+/// Saves a table over one it didn't come from by editing, which is always kept as a version.
+pub fn save_over(prefs: &mut Prefs, doc: &Doc) -> bool {
+    write(prefs, doc, Some(now_ms()))
+}
+
+/// Saves a table. With the time `keep`, what was saved before becomes a version.
+fn write(prefs: &mut Prefs, doc: &Doc, keep: Option<i64>) -> bool {
     let saved = Saved::of(doc);
-    if !saved.is_single()
-        && let Some(before) = prefs.get::<String>(&key(&doc.id))
-        && serde_json::from_str::<Single>(&before).is_ok()
-    {
-        // The way back to an app that knows only single sheets.
-        prefs.set(&single_key(&doc.id), &before).ok();
+    let needed = keep.is_some() || !saved.is_single();
+    if let Some(before) = (needed.then(|| prefs.get::<String>(&key(&doc.id)))).flatten() {
+        if !saved.is_single() && serde_json::from_str::<Single>(&before).is_ok() {
+            // The way back to an app that knows only single sheets.
+            prefs.set(&single_key(&doc.id), &before).ok();
+        }
+        if let Some(now) = keep
+            && let Some(old) = Saved::parse(&before)
+            && !old.is_empty()
+            && !old.has_same_sheets(&saved)
+        {
+            versions::keep(prefs, &doc.id, &before, old.modified, now);
+        }
     }
-    prefs.set(&key(&doc.id), &saved.json()).is_ok()
+    let json = saved.json();
+    loop {
+        if prefs.set(&key(&doc.id), &json).is_ok() {
+            return true;
+        }
+        // Where they share their room, the table matters more than its past.
+        if !versions::make_room(prefs) {
+            return false;
+        }
+    }
 }
 
 /// Every table as written, by id.
@@ -599,6 +650,7 @@ pub fn save_ids(prefs: &mut Prefs, docs: &[Doc]) -> bool {
 }
 
 pub fn remove(prefs: &mut Prefs, id: &str) -> bool {
+    versions::forget(prefs, id);
     prefs.remove(&single_key(id)).ok();
     prefs.remove(&key(id)).is_ok()
 }

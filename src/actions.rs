@@ -10,6 +10,7 @@ use crate::engine::{
 };
 use crate::grid;
 use crate::store::{NamedSheet, Selection};
+use crate::versions;
 
 impl App {
     pub fn select(&mut self, active: Pos, far: Pos) {
@@ -125,7 +126,11 @@ impl App {
             Key::Home => self.go((-(crate::engine::refs::MAX_COLS as i32), 0), shift, tx),
             Key::Escape if self.popover.is_some() => self.popover = None,
             Key::Escape if self.showing_deleted => self.showing_deleted = false,
-            Key::Escape if self.clip.is_none() && self.finder.open => self.close_find(tx),
+            Key::Escape if self.finder.open && (self.clip.is_none() || self.viewing.is_some()) => {
+                self.close_find(tx);
+            }
+            // Cells copied from it stay copied.
+            Key::Escape if self.viewing.is_some() => self.leave_version(tx),
             Key::Escape => self.clip = None,
             _ => return false,
         }
@@ -137,6 +142,24 @@ impl App {
         // The menu bar still works while a file waits to be imported.
         if self.importing.is_some() {
             return false;
+        }
+        if self.viewing.is_some() {
+            match id {
+                "sidebar" | "deleted" | "agents" | "copy" | "copy-csv" | "export"
+                | "select-all" | "find" | "find-next" | "find-previous" | "sheet-next"
+                | "sheet-previous" => {}
+                // These are about the table, not the version of it on screen.
+                "new" | "import" | "import-sheet" | "folder" | "duplicate" | "delete" => {
+                    self.leave_version(tx);
+                }
+                _ => {
+                    tx.announce(
+                        "This is an earlier version. Restore it to change it.",
+                        rune::LiveRegion::Polite,
+                    );
+                    return true;
+                }
+            }
         }
         self.popover = None;
         // These leave a cell being edited as it is.
@@ -251,6 +274,7 @@ impl App {
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
+            "versions" => self.open_versions(tx),
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
@@ -427,7 +451,12 @@ impl App {
         tx.copy(text.clone());
         self.clip = Some(Clip {
             text,
-            doc: self.doc().id.clone(),
+            // Cells of a version aren't the table's, though their places are the same.
+            doc: if self.viewing.is_some() {
+                String::new()
+            } else {
+                self.doc().id.clone()
+            },
             sheet: self.doc().sheet().id,
             rect,
             cells,
@@ -436,7 +465,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
-        if self.importing.is_some() {
+        if self.importing.is_some() || self.viewing.is_some() {
             return;
         }
         self.commit(tx);
@@ -597,6 +626,9 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
 }
 
 pub fn cell_menu(app: &App) -> PopupMenu {
+    if app.viewing.is_some() {
+        return add(PopupMenu::new(), &[("copy", "Copy")]);
+    }
     let r = app.sel().rect();
     let rows = if r.rows() == 1 {
         "Delete Row".into()
@@ -690,6 +722,10 @@ pub fn more_menu(app: &App) -> PopupMenu {
     };
     m.item(PopupItem::new("copy-csv", copy))
         .separator()
+        .item(
+            PopupItem::new("versions", "Earlier Versions…")
+                .enabled(!versions::list(&app.prefs, &app.doc().id).is_empty()),
+        )
         .item(PopupItem::new("duplicate", "Duplicate Table"))
         .item(PopupItem::new("delete", "Delete Table").destructive(true))
 }
