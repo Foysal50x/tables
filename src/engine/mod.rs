@@ -9,6 +9,7 @@ pub mod functions;
 pub mod highlight;
 pub mod import;
 pub mod parse;
+pub mod paste;
 pub mod refs;
 pub mod sheet;
 pub mod tailwind;

@@ -8,7 +8,7 @@ use rune::{
 use rune_kit::{DialogMetrics, Kit, Menu, MenuMetrics, ScrollBar};
 
 use crate::actions;
-use crate::app::{App, Popover, now_ms, now_serial};
+use crate::app::{App, Paste, Popover, now_ms, now_serial};
 use crate::clean;
 use crate::edit::Place;
 use crate::engine::date::Order;
@@ -64,7 +64,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
-        .on_paste(|s: &mut App, text: &str, tx: &mut Tx| s.paste(text, tx));
+        .on_paste(|s: &mut App, text: &str, tx: &mut Tx| s.paste(text, Paste::All, tx));
     if app.sidebar {
         root = root.child(sidebar(app, &t, &kit, hair, lights));
     }

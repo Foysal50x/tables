@@ -2,14 +2,16 @@
 
 use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 
-use crate::app::{App, Clip, Popover};
+use crate::app::{App, Clip, Paste, Popover};
 use crate::edit::Place;
-use crate::engine::value::Money;
+use crate::engine::refs::{MAX_COLS, MAX_ROWS};
+use crate::engine::value::{self, Money};
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
+    Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, delimited, paste,
 };
 use crate::grid;
 use crate::store::{NamedSheet, Selection};
+use crate::ui;
 use crate::versions;
 
 impl App {
@@ -84,6 +86,7 @@ impl App {
                 ('f', false) => "find",
                 ('g', false) => "find-next",
                 ('g', true) => "find-previous",
+                ('v', true) => "paste-values",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
@@ -187,6 +190,11 @@ impl App {
                 self.popover = Some(Popover::Agents);
                 return true;
             }
+            // The field takes the text.
+            "paste-values" if tx.text_focused() => {
+                tx.request_paste();
+                return true;
+            }
             // From a formula, these show another sheet to point at.
             "sheet-next" | "sheet-previous" => {
                 let on = self.doc().sheet().id;
@@ -224,6 +232,8 @@ impl App {
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
             "paste" => tx.request_paste(),
+            "paste-values" => Self::read_and_paste(Paste::Values, tx),
+            "paste-turned" => Self::read_and_paste(Paste::Turned, tx),
             "clear" => self.change(tx, |s| s.clear(r)),
             "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
             "select-all" => {
@@ -455,6 +465,13 @@ impl App {
             .iter()
             .map(|p| self.sheet().cell(p).cloned().unwrap_or_default())
             .collect();
+        let values = (rect.iter())
+            .map(|p| {
+                (self.sheet().cell(p)).map_or_else(Cell::default, |c| {
+                    paste::value_only(c, self.calc().values().get(&p))
+                })
+            })
+            .collect();
         tx.copy(text.clone());
         self.clip = Some(Clip {
             text,
@@ -467,11 +484,22 @@ impl App {
             sheet: self.doc().sheet().id,
             rect,
             cells,
+            values,
             cut,
         });
     }
 
-    pub fn paste(&mut self, text: &str, tx: &mut Tx) {
+    fn read_and_paste(how: Paste, tx: &mut Tx) {
+        tx.read_clipboard(move |s: &mut Self, content, tx| {
+            if content.text().is_empty() {
+                tx.announce("There is no text to paste.", rune::LiveRegion::Polite);
+                return;
+            }
+            s.paste(content.text(), how, tx);
+        });
+    }
+
+    pub fn paste(&mut self, text: &str, how: Paste, tx: &mut Tx) {
         if self.has_dialog() || self.viewing.is_some() {
             return;
         }
@@ -482,9 +510,18 @@ impl App {
             a.replace("\r\n", "\n").trim_end_matches('\n') == b.trim_end_matches('\n')
         };
         let clip = self.clip.take().filter(|c| same(text, &c.text));
-        // A copy pastes again and again; a cut moves its cells once.
-        self.clip = clip.clone().filter(|c| !c.cut);
-        let landed = if let Some(c) = clip {
+        // A copy pastes again and again; a cut moves its cells once. Only all of a cell can move,
+        // so a cut waits for that and its cells are copied until then.
+        self.clip = clip.clone().filter(|c| !c.cut || how != Paste::All);
+        let landed = if let (Some(c), Paste::Turned) = (&clip, how) {
+            match self.paste_turned(c, at.min, tx) {
+                Some(dst) => dst,
+                None => return,
+            }
+        } else if let Some(mut c) = clip {
+            if how == Paste::Values {
+                (c.cut, c.cells) = (false, std::mem::take(&mut c.values));
+            }
             let (w, h) = (c.rect.cols(), c.rect.rows());
             // A copy repeats to fill a selection that is a multiple of its size.
             let dst = self.sheet().trim(at);
@@ -525,12 +562,32 @@ impl App {
                             crate::engine::parse::carry_input(&cell.input, src, by, from, to)
                                 .into();
                     }
+                    if how == Paste::Values {
+                        cell.style = Style {
+                            format: cell.style.format,
+                            decimals: cell.style.decimals,
+                            ..s.style(p)
+                        };
+                    }
                     s.put(p, cell);
                 }
             });
             dst
         } else {
-            let rows = delimited::read(text, '\t');
+            let mut rows = delimited::read(text, '\t');
+            if how == Paste::Turned {
+                let w = rows.iter().map(Vec::len).max().unwrap_or(0);
+                if !fits(at.min, rows.len(), w) {
+                    return;
+                }
+                rows = (0..w)
+                    .map(|c| {
+                        (rows.iter())
+                            .map(|r| r.get(c).cloned().unwrap_or_default())
+                            .collect()
+                    })
+                    .collect();
+            }
             let w = rows.iter().map(Vec::len).max().unwrap_or(1) as u32;
             // One copied value fills the whole selection.
             let single = rows.len() == 1 && w == 1;
@@ -543,24 +600,52 @@ impl App {
                 )
             };
             let dates = self.dates;
+            let enter = |s: &mut Sheet, p: Pos, input: &str| {
+                if how == Paste::Values && input.starts_with('=') {
+                    let format = s.style(p).format;
+                    s.enter(p, &value::text_input(input.into(), format));
+                } else {
+                    s.enter_typed(p, input, dates);
+                }
+            };
             self.change(tx, |s| {
                 if single {
-                    (dst.iter()).for_each(|p| s.enter_typed(p, &rows[0][0], dates));
+                    dst.iter().for_each(|p| enter(s, p, &rows[0][0]));
                     return;
                 }
                 for (r, row) in rows.iter().enumerate() {
                     for (c, input) in row.iter().enumerate() {
-                        s.enter_typed(
-                            Pos::new(dst.min.col + c as u32, dst.min.row + r as u32),
-                            input,
-                            dates,
-                        );
+                        let p = Pos::new(dst.min.col + c as u32, dst.min.row + r as u32);
+                        enter(s, p, input);
                     }
                 }
             });
             dst
         };
         self.select(landed.min, landed.max);
+    }
+
+    /// Pastes copied cells with rows as columns. `None` when they don't fit and stay out.
+    fn paste_turned(&mut self, c: &Clip, to: Pos, tx: &mut Tx) -> Option<Rect> {
+        let (w, h) = (c.rect.cols(), c.rect.rows());
+        if !fits(to, h as usize, w as usize) {
+            return None;
+        }
+        // The cells a formula goes on reading are on the sheet it came from.
+        let doc = self.doc();
+        let from = (doc.position(c.sheet))
+            .filter(|k| c.doc == doc.id && *k != doc.active())
+            .map(|k| doc.sheets[k].name.clone());
+        self.change(tx, |s| {
+            for (p, cell) in c.rect.iter().zip(&c.cells) {
+                let mut cell = cell.clone();
+                if cell.is_formula() {
+                    cell.input = paste::turn_input(&cell.input, c.rect, to, from.as_deref()).into();
+                }
+                s.put(paste::turned(p, c.rect, to), cell);
+            }
+        });
+        Some(Rect::new(to, Pos::new(to.col + h - 1, to.row + w - 1)))
     }
 
     /// The table as shown, for other spreadsheets.
@@ -595,6 +680,17 @@ impl App {
             }
         });
     }
+}
+
+/// Whether so many columns and rows fit from `at` on, or the person wants the part that does.
+fn fits(at: Pos, cols: usize, rows: usize) -> bool {
+    let is_in = |from: u32, n: usize, most: u32| from as usize + n <= most as usize;
+    (is_in(at.col, cols, MAX_COLS) && is_in(at.row, rows, MAX_ROWS))
+        || ui::ask(
+            "That doesn’t all fit on the sheet from here.",
+            "A sheet has 702 columns and 100,000 rows. What goes past the edge would be left out.",
+            "Paste the Rest",
+        )
 }
 
 /// Adds `(id, title)` pairs to a menu, with a separator at each empty id.
@@ -653,6 +749,8 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("cut", "Cut"),
             ("copy", "Copy"),
             ("paste", "Paste"),
+            ("paste-values", "Paste Values"),
+            ("paste-turned", "Paste Rows as Columns"),
             ("", ""),
             ("row-above", "Insert Row Above"),
             ("row-below", "Insert Row Below"),

@@ -242,6 +242,38 @@ impl Reference {
         })
     }
 
+    /// Whether it is `$A$1`, or a range of such cells.
+    pub fn is_fixed(&self) -> bool {
+        let is_abs = |a: Option<Axis>| a.is_some_and(|a| a.abs);
+        let fixed = |c: Corner| is_abs(c.col) && is_abs(c.row);
+        fixed(self.start) && self.end.is_none_or(fixed)
+    }
+
+    /// Names the cells `to` gives for the ones it names, whose columns become rows. One without
+    /// both a column and a row stays as it is.
+    pub fn turned(&self, to: impl Fn(Pos) -> Pos) -> Self {
+        let corner = |c: Corner| {
+            let (Some(col), Some(row)) = (c.col, c.row) else {
+                return c;
+            };
+            let p = to(Pos::new(col.at, row.at));
+            Corner {
+                col: Some(Axis {
+                    at: p.col,
+                    abs: row.abs,
+                }),
+                row: Some(Axis {
+                    at: p.row,
+                    abs: col.abs,
+                }),
+            }
+        };
+        Self {
+            start: corner(self.start),
+            end: self.end.map(corner),
+        }
+    }
+
     /// Follows the cells it names as rows are removed. `None` when all of them are gone.
     pub fn without(&self, gone: &Gone) -> Option<Self> {
         let put = |mut c: Corner, at: u32| {

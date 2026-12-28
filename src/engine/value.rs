@@ -311,6 +311,14 @@ pub fn exchanged(input: &str, to: Money) -> Option<String> {
     }
 }
 
+/// What to put in a cell for it to hold `text` as text, and never a formula, number or date.
+pub fn text_input(text: String, format: Format) -> String {
+    let is_text = text.is_empty()
+        || format == Format::Text
+        || !text.starts_with(['=', '\'']) && matches!(parse_literal(&text).0, Value::Text(_));
+    if is_text { text } else { format!("'{text}") }
+}
+
 /// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
 pub fn parse_literal(input: &str) -> (Value, Format) {
     let s = input.trim();

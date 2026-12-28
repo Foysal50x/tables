@@ -66,15 +66,6 @@ fn tidy(s: &str) -> String {
     lines.join("\n").trim().to_string()
 }
 
-/// What to put in a cell for it to hold `text` as text, and never a formula, number or date.
-fn as_text(text: String, format: Format) -> String {
-    let is_text = text.is_empty()
-        || format == Format::Text
-        || !text.starts_with(['=', '\''])
-            && matches!(value::parse_literal(&text).0, Value::Text(_));
-    if is_text { text } else { format!("'{text}") }
-}
-
 /// The text of a cell that was typed or pasted as text.
 fn plain<'a>(sheet: &Sheet, results: &'a Results, p: Pos) -> Option<&'a str> {
     match &results.values().get(&p)?.value {
@@ -101,7 +92,7 @@ pub fn trim(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
                 after: format!("“{after}”"),
             });
         }
-        cells.push((p, as_text(after, sheet.style(p).format)));
+        cells.push((p, value::text_input(after, sheet.style(p).format)));
     }
     Plan {
         count: cells.len(),
@@ -277,7 +268,7 @@ impl Split {
                 let input = if is_number {
                     String::new()
                 } else {
-                    as_text(part.clone(), style.format)
+                    value::text_input(part.clone(), style.format)
                 };
                 sheet.put(
                     p,
@@ -316,7 +307,7 @@ impl Split {
             (1..=self.width).map(|i| format!("{heading} {i}")).collect()
         });
         for (i, head) in heads.into_iter().enumerate().skip(kept) {
-            let input = as_text(head, style.format).into();
+            let input = value::text_input(head, style.format).into();
             sheet.put(Pos::new(self.col + i as u32, 0), Cell { input, style });
         }
     }
