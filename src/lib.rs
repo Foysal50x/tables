@@ -92,6 +92,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "New Sheet", "sheet-new", "cmd+shift+n"),
         item!("File", "Import CSV…", "import", "cmd+o"),
         item!("File", "Import CSV as Sheet…", "import-sheet"),
+        item!("File", "Add CSV Rows to Sheet…", "import-rows"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
