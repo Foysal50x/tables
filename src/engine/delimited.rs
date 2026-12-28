@@ -24,24 +24,34 @@ pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
 
 /// Reads quoted fields, any line ending, and one trailing newline.
 pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
-    read_checked(text, sep).0
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let _ = each(text, sep, |r, _, cell| {
+        if r == rows.len() {
+            rows.push(Vec::new());
+        }
+        rows[r].push(cell);
+        Ok::<(), ()>(())
+    });
+    rows
 }
 
-/// [`read`], with the row where a quote starts that nothing ends. The rest of the text is in its
-/// cell.
-pub fn read_checked(text: &str, sep: char) -> (Vec<Vec<String>>, Option<usize>) {
-    let mut rows = vec![vec![String::new()]];
+/// Hands over each value with its row and column, until told to stop. Nothing is kept here, so
+/// what a file takes up is for the caller to bound. Gives the row where a quote starts that
+/// nothing ends, if there is one: the rest of the text is in its value.
+pub fn each<E>(
+    text: &str,
+    sep: char,
+    mut take: impl FnMut(usize, usize, String) -> Result<(), E>,
+) -> Result<Option<usize>, E> {
     let mut chars = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
         .chars()
         .peekable();
+    let (mut row, mut col, mut cell) = (0, 0, String::new());
     let mut quoted = false;
     let mut opened = 0;
     while let Some(c) = chars.next() {
-        let at = rows.len() - 1;
-        let row = rows.last_mut().expect("starts with a row");
-        let cell = row.last_mut().expect("rows start with a cell");
         match c {
             '"' if quoted && chars.peek() == Some(&'"') => {
                 chars.next();
@@ -50,7 +60,7 @@ pub fn read_checked(text: &str, sep: char) -> (Vec<Vec<String>>, Option<usize>) 
             '"' if quoted => quoted = false,
             '"' if cell.is_empty() => {
                 quoted = true;
-                opened = at;
+                opened = row;
             }
             c if quoted => cell.push(c),
             '\r' | '\n' => {
@@ -58,12 +68,17 @@ pub fn read_checked(text: &str, sep: char) -> (Vec<Vec<String>>, Option<usize>) 
                     chars.next();
                 }
                 if chars.peek().is_some() {
-                    rows.push(vec![String::new()]);
+                    take(row, col, std::mem::take(&mut cell))?;
+                    (row, col) = (row + 1, 0);
                 }
             }
-            c if c == sep => row.push(String::new()),
+            c if c == sep => {
+                take(row, col, std::mem::take(&mut cell))?;
+                col += 1;
+            }
             c => cell.push(c),
         }
     }
-    (rows, quoted.then_some(opened))
+    take(row, col, cell)?;
+    Ok(quoted.then_some(opened))
 }

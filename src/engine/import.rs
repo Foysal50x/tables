@@ -11,6 +11,8 @@ use super::value::{self, Format, Value, grouped};
 
 /// The largest file read, in bytes.
 pub const BYTE_LIMIT: u64 = 50 << 20;
+/// The most cells a file may fill, counting the empty ones before a row's last value.
+const CELL_LIMIT: usize = 5_000_000;
 /// How much of a file tells what separates its values.
 const HEAD: usize = 64 << 10;
 /// In the order preferred when several fit. Values such as `1,5` put commas in files that
@@ -322,35 +324,50 @@ impl Plan {
 
     /// Splits the file again. Without room for the result, everything stays as it was.
     pub fn split(&mut self, separator: char) -> Result<(), String> {
-        let (mut rows, unclosed) = delimited::read_checked(&self.text, separator);
-        while rows.last().is_some_and(|r| r.iter().all(String::is_empty)) {
-            rows.pop();
-        }
-        let filled = |r: &Vec<String>| r.iter().rposition(|c| !c.is_empty()).map_or(0, |i| i + 1);
-        let width = rows.iter().map(filled).max().unwrap_or(0);
-        let count = |n: usize| grouped(n as f64, 0);
+        let count = |n: u32| grouped(f64::from(n), 0);
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut cells = 0;
+        // Checked value by value: a small file of separators alone stands for a great many cells.
+        let unclosed = delimited::each(&self.text, separator, |r, c, value| {
+            let value = match unwrapped(&value) {
+                // Marked as text by its zeros or its column.
+                Some(inner) => inner.to_string(),
+                None => value,
+            };
+            if value.is_empty() {
+                return Ok(());
+            }
+            if r >= MAX_ROWS as usize {
+                return Err(format!(
+                    "The file has more than {} rows, which is all a sheet holds. Split it into \
+                     smaller files.",
+                    count(MAX_ROWS)
+                ));
+            }
+            if c >= MAX_COLS as usize {
+                return Err(format!(
+                    "That makes more than {} columns, which is all a sheet holds.",
+                    count(MAX_COLS)
+                ));
+            }
+            if r >= rows.len() {
+                rows.resize_with(r + 1, Vec::new);
+            }
+            let row = &mut rows[r];
+            cells += c + 1 - row.len();
+            if cells > CELL_LIMIT {
+                return Err(format!(
+                    "The file has more than {} cells. Split it into smaller files.",
+                    count(CELL_LIMIT as u32)
+                ));
+            }
+            row.resize_with(c, String::new);
+            row.push(value);
+            Ok(())
+        })?;
+        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
         if rows.is_empty() {
             return Err("The file has no values.".into());
-        }
-        if rows.len() > MAX_ROWS as usize {
-            return Err(format!(
-                "The file has {} rows, and a sheet holds {}. Split it into smaller files.",
-                count(rows.len()),
-                count(MAX_ROWS as usize)
-            ));
-        }
-        if width > MAX_COLS as usize {
-            return Err(format!(
-                "That makes {} columns, and a sheet holds {}.",
-                count(width),
-                count(MAX_COLS as usize)
-            ));
-        }
-        for cell in rows.iter_mut().flatten() {
-            if let Some(inner) = unwrapped(cell) {
-                // Marked as text by its zeros or its column.
-                *cell = inner.into();
-            }
         }
         self.separator = separator;
         self.unclosed = unclosed;
@@ -723,15 +740,28 @@ mod tests {
         assert!(trouble(b"sep=;\n").contains("no values"));
         assert!(trouble(b",,\n,,\n").contains("no values"));
         let tall = "1\n".repeat(MAX_ROWS as usize + 1);
-        assert!(trouble(tall.as_bytes()).contains("100,001 rows"));
+        assert!(trouble(tall.as_bytes()).contains("more than 100,000 rows"));
         let wide = "1,".repeat(MAX_COLS as usize) + "1";
-        assert!(trouble(wide.as_bytes()).contains("703 columns"));
+        assert!(trouble(wide.as_bytes()).contains("more than 702 columns"));
+        let sparse = (",".repeat(701) + "x\n").repeat(CELL_LIMIT / 702 + 1);
+        assert!(trouble(sparse.as_bytes()).contains("more than 5,000,000 cells"));
         // A separator that makes too many columns leaves things as they were.
         let mut p = plan(&format!("a;b\n{};1\n", "x,".repeat(800)));
         assert!(p.split(',').is_err());
         assert_eq!((p.separator, p.columns.len()), (';', 2));
         assert_eq!(plan("a,b\n1,\"2\n3,4\n").unclosed, Some(1));
         assert_eq!(plan("a,b\n1,\"2\"\n").unclosed, None);
+    }
+
+    #[test]
+    fn separators_and_blank_lines_alone_take_no_room() {
+        let p = plan(&format!(
+            "a,b\n1,2{}{}",
+            ",".repeat(2_000_000),
+            "\n".repeat(2_000_000)
+        ));
+        assert_eq!((p.rows.len(), p.columns.len()), (2, 2));
+        assert!(p.rows.iter().all(|r| r.capacity() < 10));
     }
 
     #[test]
