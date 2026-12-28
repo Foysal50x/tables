@@ -20,6 +20,8 @@ pub type SheetId = u64;
 
 /// The only sheet of a table saved before there were several. Every Mac gives it the same id.
 pub const FIRST: SheetId = 1;
+/// The highest id a sheet can have. Files with a higher one are refused.
+const LAST: SheetId = i64::MAX as SheetId;
 const FIRST_NAME: &str = "Sheet 1";
 /// How many changes to a table can be undone.
 const UNDO_LIMIT: usize = 200;
@@ -165,14 +167,19 @@ impl Doc {
         self.active = (self.position(id)).unwrap_or(self.active.min(self.sheets.len() - 1));
     }
 
-    /// An id no sheet of this workbook has had, so one kept by an agent never names another sheet.
+    /// An id no sheet of this workbook has, nor any its undo history remembers.
     pub fn fresh_id(&self, now: i64) -> SheetId {
-        let used = self.sheets.iter().map(|s| s.id).max().unwrap_or(0);
-        let undone = (self.undo.iter().chain(&self.redo))
-            .flat_map(|s| s.sheets.iter().map(|s| s.id))
-            .max()
-            .unwrap_or(0);
-        (now.max(0) as SheetId).max(used.max(undone) + 1)
+        let steps = self.undo.iter().chain(&self.redo).flat_map(|s| &s.sheets);
+        let used: BTreeSet<SheetId> = self.sheets.iter().chain(steps).map(|s| s.id).collect();
+        let next = used.last().map_or(FIRST, |id| id.saturating_add(1));
+        let id = next.max(now.max(0) as SheetId);
+        if id <= LAST {
+            return id;
+        }
+        // A file from elsewhere can hold the last id there is.
+        (FIRST..=LAST)
+            .find(|id| !used.contains(id))
+            .expect("there are more ids than sheets")
     }
 
     fn is_taken(&self, name: &str, except: Option<SheetId>) -> bool {
@@ -393,8 +400,7 @@ impl Saved {
             && !s.sheets.is_empty()
             && ids.len() == s.sheets.len()
             && names.len() == s.sheets.len()
-            // The last id leaves no room for a new sheet's.
-            && (s.sheets.iter()).all(|s| s.id < SheetId::MAX && !s.name.trim().is_empty());
+            && (s.sheets.iter()).all(|s| s.id <= LAST && !s.name.trim().is_empty());
         sound.then_some(Self {
             title: s.title,
             modified: s.modified,

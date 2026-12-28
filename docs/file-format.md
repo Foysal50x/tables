@@ -17,4 +17,4 @@ Each table is one JSON text, kept in the app's saved data and, with a linked fol
 
 ## Files it refuses
 
-An unknown version, an unknown field, no sheets, or two sheets with one ID or name. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.
+An unknown version, an unknown field, no sheets, two sheets with one ID or name, or a sheet ID above 9223372036854775807. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.

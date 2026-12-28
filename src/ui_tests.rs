@@ -1042,6 +1042,25 @@ mod sheets {
     }
 
     #[test]
+    fn a_sheet_added_beside_the_highest_id_can_be_read_back() {
+        let highest = i64::MAX.to_string();
+        let text = SEVERAL.replace("1798000000001", &highest);
+        let mut prefs = Prefs::memory();
+        prefs.set("table.t", &text).unwrap();
+        prefs.set("tables", "t").unwrap();
+        let mut app = App::with(prefs);
+        let mut tx = rune::Tx::default();
+        for _ in 0..2 {
+            app.command("sheet-new", &mut tx);
+        }
+        app.settle(&mut tx);
+        let saved = app.prefs.get::<String>("table.t").unwrap();
+        assert_eq!(store::Saved::parse(&saved).unwrap().sheets().len(), 4);
+        let above = (i64::MAX as u64 + 1).to_string();
+        assert!(store::Saved::parse(&text.replace(&highest, &above)).is_none());
+    }
+
+    #[test]
     fn sheets_and_their_cells_survive_a_restart() {
         let mut w = Window::three();
         w.rt.update(|app, tx| app.settle(tx));
