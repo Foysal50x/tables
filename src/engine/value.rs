@@ -247,6 +247,8 @@ pub enum Format {
     Currency(Money),
     Percent,
     Date,
+    /// TRUE and FALSE as a box, checked or not.
+    Checkbox,
     Text,
 }
 
@@ -264,7 +266,7 @@ impl Format {
         [Self::Auto, Self::Number]
             .into_iter()
             .chain(Money::all().map(Self::Currency))
-            .chain([Self::Percent, Self::Date, Self::Text])
+            .chain([Self::Percent, Self::Date, Self::Checkbox, Self::Text])
     }
 
     /// The money it shows, if it does.
@@ -493,7 +495,7 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
     };
     let places = |default: usize| decimals.map_or(default, usize::from);
     match format {
-        Format::Auto | Format::Text => match decimals {
+        Format::Auto | Format::Checkbox | Format::Text => match decimals {
             Some(d) => {
                 let s = grouped(n, usize::from(d));
                 s.replace(',', "")

@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, and pasting values or rows as columns are done, checkboxes are next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, and checkboxes are done, Summarize by is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -155,7 +155,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Highlight rules (done) | Overdue or over-budget rows have to be coloured by hand | A few rules (above, below, contains, duplicate, overdue) using the existing fills |
 | Clean up without AI (done) | Imported data has duplicates, stray spaces and joined columns | Trim, split column, and remove duplicates, each with a count and a preview |
 | Paste values, transpose (done) | Pasting inside the app always carries formulas | Shift-Command-V for values; transpose in the context menu |
-| Checkboxes | To-do and packing lists use typed text | A checkbox format for TRUE/FALSE; Space toggles it |
+| Checkboxes (done) | To-do and packing lists use typed text | A checkbox format for TRUE/FALSE; Space toggles it |
 | Summarize by | Totals per category need hand-written SUMIF formulas | Choose a category and a number column; creates an ordinary sheet of live formulas |
 | Print and PDF | The app cannot print or make a PDF | One page wide by default, with the header row repeated |
 | Agent tools | An agent must read a whole table to find a row or the end of a list | `find_cells` and `append_rows` for MCP |

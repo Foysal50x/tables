@@ -354,6 +354,7 @@ impl Sheet {
             let is_other = matches!(format, Format::Currency(_))
                 && matches!(cell.style.format, Format::Currency(_));
             if cell.style.format == Format::Auto
+                || (cell.style.format == Format::Checkbox && format != Format::Auto)
                 || is_other
                 || (format == Format::Date && cell.style.format != Format::Date)
             {
@@ -396,7 +397,8 @@ impl Sheet {
     }
 
     /// Changes the style of every cell in a rect. A rect running to the sheet's edge stops at the
-    /// part in use, so colouring a column doesn't create a cell in every row.
+    /// part in use, so colouring a column doesn't create a cell in every row. Empty cells made into
+    /// checkboxes aren't checked, except in a kept heading row.
     pub fn restyle(&mut self, r: Rect, f: impl Fn(&mut Style)) {
         for p in self.trim(r).iter() {
             let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
@@ -410,7 +412,36 @@ impl Sheet {
             {
                 cell.input = input.into();
             }
+            if cell.style.format == Format::Checkbox
+                && before != cell.style.format
+                && cell.input.is_empty()
+                && !(self.header && p.row == 0)
+            {
+                cell.input = "FALSE".into();
+            }
             self.put(p, cell);
+        }
+    }
+
+    /// Whether a cell's checkbox is checked. `None` when it isn't one, or a formula decides.
+    pub fn checked(&self, p: Pos) -> Option<bool> {
+        let cell = self.cells.get(&p)?;
+        if cell.style.format != Format::Checkbox || cell.is_formula() {
+            return None;
+        }
+        match value::parse_literal(&cell.input).0 {
+            Value::Bool(on) => Some(on),
+            Value::Empty => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Checks or unchecks the checkboxes in a rect, leaving its other cells alone.
+    pub fn check(&mut self, r: Rect, on: bool) {
+        for p in self.filled(r) {
+            if self.checked(p).is_some() {
+                self.enter(p, if on { "TRUE" } else { "FALSE" });
+            }
         }
     }
 

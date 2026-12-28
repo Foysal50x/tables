@@ -65,6 +65,8 @@ pub enum Paste {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hold {
     Select,
+    /// On a cell's checkbox, which toggles when let go there.
+    Check(Pos),
     Columns,
     Rows,
     /// Writing a reference into the formula being edited.

@@ -180,7 +180,7 @@ impl Env<'_> {
 
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
-        use Format::{Auto, Currency, Date, Percent, Text};
+        use Format::{Auto, Checkbox, Currency, Date, Percent, Text};
         let disagree =
             |a: Format, b: Format| matches!((a, b), (Currency(a), Currency(b)) if a != b);
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
@@ -246,7 +246,13 @@ impl Env<'_> {
             }
             _ => Auto,
         }
-        .pipe(|f| if f == Text { Auto } else { f })
+        .pipe(|f| {
+            if matches!(f, Text | Checkbox) {
+                Auto
+            } else {
+                f
+            }
+        })
     }
 
     /// The first format found near the top of a range, which is enough for a column of like values.

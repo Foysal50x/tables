@@ -118,6 +118,9 @@ impl App {
         }
         let page = ((self.viewport[3] - grid::HEAD_H) / grid::ROW_H).max(2.0) as i32 - 1;
         match &ev.key {
+            Key::Text(t) if t == " " && !cmd && !ev.mods.ctrl && self.is_checkbox() => {
+                self.toggle(self.sel().rect(), tx);
+            }
             Key::Text(t) if !cmd && !ev.mods.ctrl && !t.chars().any(char::is_control) => {
                 self.begin_edit(Place::Cell, Some(t), tx);
             }
@@ -138,6 +141,28 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Whether the active cell shows a checkbox, or would once it is checked.
+    fn is_checkbox(&self) -> bool {
+        let p = self.sel().active;
+        let is_bool = matches!(self.calc().value(p), Value::Bool(_));
+        self.sheet().checked(p).is_some()
+            || (is_bool && self.sheet().style(p).format == Format::Checkbox)
+    }
+
+    /// Checks the active cell and the other checkboxes in `r`, or unchecks them all.
+    pub fn toggle(&mut self, r: Rect, tx: &mut Tx) {
+        if self.viewing.is_some() {
+            return;
+        }
+        let Some(on) = self.sheet().checked(self.sel().active) else {
+            tx.announce("A formula decides this checkbox.", rune::LiveRegion::Polite);
+            return;
+        };
+        self.change(tx, |s| s.check(r, !on));
+        let said = if on { "Unchecked." } else { "Checked." };
+        tx.announce(said, rune::LiveRegion::Polite);
     }
 
     fn has_dialog(&self) -> bool {
@@ -256,6 +281,7 @@ impl App {
             "currency" => self.format(Format::Currency(Money::DOLLAR), tx),
             "percent" => self.format(Format::Percent, tx),
             "date" => self.format(Format::Date, tx),
+            "checkbox" => self.format(Format::Checkbox, tx),
             "text" => self.format(Format::Text, tx),
             "more-decimals" => self.decimals(1, tx),
             "fewer-decimals" => self.decimals(-1, tx),
@@ -789,6 +815,7 @@ pub fn format_menu(app: &App) -> PopupMenu {
         .submenu("Currency", PopupMenu::new().items(monies))
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
+        .item(item("checkbox", "Checkbox", Format::Checkbox))
         .item(item("text", "Plain Text", Format::Text))
         .separator()
         .item(PopupItem::new("more-decimals", "More Decimals"))

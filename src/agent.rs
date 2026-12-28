@@ -144,7 +144,7 @@ pub fn tools() -> Vec<Json> {
                     " Each also comes Pale, Medium or Deep, such as \"Deep Blue\"; the plain name \
                      is the Light shade.",
                 ),
-                "format": {"enum": Format::all().map(Format::id).collect::<Vec<_>>(), "description": "Currency is dollars."},
+                "format": {"enum": Format::all().map(Format::id).collect::<Vec<_>>(), "description": "Currency is dollars. Checkbox shows TRUE and FALSE as a box, and puts FALSE in empty cells."},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
             }),
         ),
