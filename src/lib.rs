@@ -14,6 +14,7 @@ mod grid;
 #[cfg(unix)]
 mod mcp;
 mod samples;
+mod sheets;
 mod store;
 mod swipe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,7 +85,9 @@ fn menus() -> Vec<MenuItem<App>> {
     }
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
+        item!("File", "New Sheet", "sheet-new", "cmd+shift+n"),
         item!("File", "Import CSV…", "import", "cmd+o"),
+        item!("File", "Import CSV as Sheet…", "import-sheet"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
@@ -110,6 +113,13 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Sort Descending", "sort-down"),
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
+        MenuItem::separator().menu("Table"),
+        item!("Table", "Rename Sheet", "sheet-rename"),
+        item!("Table", "Duplicate Sheet", "sheet-duplicate"),
+        item!("Table", "Delete Sheet", "sheet-delete"),
+        item!("View", "Next Sheet", "sheet-next", "cmd+shift+]"),
+        item!("View", "Previous Sheet", "sheet-previous", "cmd+shift+["),
+        MenuItem::separator().menu("View"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
     ];
     #[cfg(unix)]

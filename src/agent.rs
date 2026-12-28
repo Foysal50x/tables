@@ -14,6 +14,7 @@ use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index};
 use crate::engine::{
     Calc, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, parse,
 };
+use crate::store::{self, Doc, NamedSheet, SheetId};
 
 /// The most cells one read returns.
 const READ_LIMIT: u32 = 5_000;
@@ -28,18 +29,24 @@ pub fn instructions() -> String {
     let names: Vec<&str> = FUNCTIONS.iter().map(|f| f.name).collect();
     format!(
         "Tables is a small spreadsheet app on this computer. Edits appear in its window at once, \
-         and the person can undo each call with Command-Z. Cells are named as in Excel: B2, A1:C9, \
+         and the person can undo each call with Command-Z. A table has one or more sheets, shown as \
+         tabs. With several, pass `sheet` to say which one a call is for. Put separate lists on \
+         separate sheets of one table when they belong together. Cells are named as in Excel: B2, A1:C9, \
          A:A. Use formulas for anything computed, so the table stays live. Right after \
          create_table, call open_table, so the person watches it take shape. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
          inside its cell; there are no other charts, merged cells, or formulas that read other \
-         tables. Functions: {}.",
+         sheets or tables. Functions: {}.",
         names.join(", ")
     )
 }
 
 pub fn tools() -> Vec<Json> {
     let table = json!({"type": "string", "description": "The table's id, from list_tables or create_table."});
+    let sheet = json!({"type": "string", "description": "The sheet's id, from list_sheets. Needed to change a table with several sheets; reading one without it reads the first."});
+    let sheet_id = json!({"type": "string", "description": "The sheet's id, from list_sheets."});
+    let sheet_name =
+        json!({"type": "string", "description": "A name no other sheet of the table has."});
     let rows = json!({
         "type": "array",
         "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
@@ -73,7 +80,8 @@ pub fn tools() -> Vec<Json> {
     vec![
         tool(
             "list_tables",
-            "List every table's id and name, most recently edited first, and which one is on screen.",
+            "List every table's id, name and sheets, most recently edited first, and which one is on \
+             screen. `used` is the part of its first sheet that holds anything.",
             true,
             &[],
             json!({}),
@@ -86,6 +94,7 @@ pub fn tools() -> Vec<Json> {
             &["table"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "range": {"type": "string", "description": "Such as A1:D20. Default: every cell in use."},
                 "styles": {"type": "boolean", "description": "Also return formatting. Default: false."},
             }),
@@ -109,6 +118,7 @@ pub fn tools() -> Vec<Json> {
             &["table", "start", "rows"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "start": {"type": "string", "description": "The block's top left cell, such as B2."},
                 "rows": rows,
             }),
@@ -120,6 +130,7 @@ pub fn tools() -> Vec<Json> {
             &["table", "range"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "range": {"type": "string", "description": "Such as A1:D1, or B:B for a column's cells in use. Separate several with commas, such as A2:D2,A4:D4,A6:D6, to format them all in one step."},
                 "bold": {"type": "boolean"},
                 "italic": {"type": "boolean"},
@@ -141,6 +152,7 @@ pub fn tools() -> Vec<Json> {
             &["table", "at"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "at": {"type": "string", "description": "A row number such as \"3\" or a column letter such as \"C\". The new ones go before it."},
                 "count": {"type": "integer", "minimum": 1, "description": "Default: 1."},
             }),
@@ -153,6 +165,7 @@ pub fn tools() -> Vec<Json> {
             &["table", "at"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "at": {"type": "string", "description": "The first one to delete: a row number such as \"3\" or a column letter such as \"C\"."},
                 "count": {"type": "integer", "minimum": 1, "description": "Default: 1."},
             }),
@@ -164,6 +177,7 @@ pub fn tools() -> Vec<Json> {
             &["table", "column"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "column": {"type": "string", "description": "Such as C."},
                 "descending": {"type": "boolean", "description": "Default: false."},
                 "range": {"type": "string", "description": "The cells to reorder, such as A2:D20. Default: the rows filled in from the top of the column, without the header or a total beneath them."},
@@ -176,6 +190,7 @@ pub fn tools() -> Vec<Json> {
             &["table"],
             json!({
                 "table": table,
+                "sheet": sheet,
                 "title": {"type": "string"},
                 "header": {"type": "boolean", "description": "Keep the first row in view and out of sorting."},
                 "widths": {
@@ -192,6 +207,61 @@ pub fn tools() -> Vec<Json> {
             &["table"],
             json!({"table": table}),
         ),
+        tool(
+            "list_sheets",
+            "List a table's sheets in the order of their tabs, and which one is on screen.",
+            true,
+            &["table"],
+            json!({"table": table}),
+        ),
+        tool(
+            "create_sheet",
+            "Add a sheet to a table after its others, optionally with cells from A1.",
+            false,
+            &["table", "name"],
+            json!({
+                "table": table,
+                "name": sheet_name,
+                "rows": rows,
+                "header": {"type": "boolean", "description": "Keep the first row in view and out of sorting. Default: false."},
+            }),
+        ),
+        tool(
+            "open_sheet",
+            "Show a sheet in the window, opening its table.",
+            false,
+            &["table", "sheet"],
+            json!({"table": table, "sheet": sheet_id}),
+        ),
+        tool(
+            "rename_sheet",
+            "Rename a sheet. Its id stays the same.",
+            false,
+            &["table", "sheet", "name"],
+            json!({"table": table, "sheet": sheet_id, "name": sheet_name}),
+        ),
+        tool(
+            "duplicate_sheet",
+            "Copy a sheet to just after it.",
+            false,
+            &["table", "sheet"],
+            json!({
+                "table": table,
+                "sheet": sheet_id,
+                "name": {"type": "string", "description": "A name no other sheet of the table has. Default: the sheet's own with \"copy\" after it."},
+            }),
+        ),
+        tool(
+            "move_sheet",
+            "Move a sheet's tab to another place among the table's others.",
+            false,
+            &["table", "sheet", "position"],
+            json!({
+                "table": table,
+                "sheet": sheet_id,
+                "position": {"type": "integer", "minimum": 1, "description": "1 for the first tab."},
+            }),
+        ),
     ]
 }
 
@@ -201,6 +271,7 @@ type Rows = Vec<Vec<Json>>;
 #[serde(deny_unknown_fields)]
 struct Read {
     table: String,
+    sheet: Option<String>,
     range: Option<String>,
     #[serde(default)]
     styles: bool,
@@ -220,6 +291,7 @@ struct Create {
 #[serde(deny_unknown_fields)]
 struct Write {
     table: String,
+    sheet: Option<String>,
     start: String,
     rows: Rows,
 }
@@ -228,6 +300,7 @@ struct Write {
 #[serde(deny_unknown_fields)]
 struct Restyle {
     table: String,
+    sheet: Option<String>,
     range: String,
     bold: Option<bool>,
     italic: Option<bool>,
@@ -251,6 +324,7 @@ fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<
 #[serde(deny_unknown_fields)]
 struct Lines {
     table: String,
+    sheet: Option<String>,
     at: String,
     count: Option<u32>,
 }
@@ -259,6 +333,7 @@ struct Lines {
 #[serde(deny_unknown_fields)]
 struct Sort {
     table: String,
+    sheet: Option<String>,
     column: String,
     #[serde(default)]
     descending: bool,
@@ -269,6 +344,7 @@ struct Sort {
 #[serde(deny_unknown_fields)]
 struct Update {
     table: String,
+    sheet: Option<String>,
     title: Option<String>,
     header: Option<bool>,
     #[serde(default)]
@@ -277,8 +353,50 @@ struct Update {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Open {
+struct Table {
     table: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewSheet {
+    table: String,
+    name: String,
+    #[serde(default)]
+    rows: Rows,
+    #[serde(default)]
+    header: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OneSheet {
+    table: String,
+    sheet: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameSheet {
+    table: String,
+    sheet: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CopySheet {
+    table: String,
+    sheet: String,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveSheet {
+    table: String,
+    sheet: String,
+    position: usize,
 }
 
 /// Runs one tool.
@@ -294,6 +412,12 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
         "sort_rows" => sort(app, from(args)?, tx),
         "update_table" => update(app, from(args)?, tx),
         "open_table" => open(app, from(args)?, tx),
+        "list_sheets" => list_sheets(app, from(args)?),
+        "create_sheet" => create_sheet(app, from(args)?, tx),
+        "open_sheet" => open_sheet(app, from(args)?, tx),
+        "rename_sheet" => rename_sheet(app, from(args)?, tx),
+        "duplicate_sheet" => duplicate_sheet(app, from(args)?, tx),
+        "move_sheet" => move_sheet(app, from(args)?, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -310,9 +434,42 @@ fn find(app: &App, id: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("There is no table with the id {id:?}. Call list_tables for ids."))
 }
 
+/// A sheet by its id, among those of the table at `i`.
+fn find_sheet(app: &App, i: usize, id: &str) -> Result<usize, String> {
+    let doc = &app.docs[i];
+    (doc.sheets.iter())
+        .position(|s| s.id.to_string() == id)
+        .ok_or_else(|| {
+            format!(
+                "This table has no sheet with the id {id:?}. {}",
+                its_sheets(doc)
+            )
+        })
+}
+
+fn its_sheets(doc: &Doc) -> String {
+    let sheets = doc.sheets.iter().map(|s| format!("{} {:?}", s.id, s.name));
+    format!("Its sheets are {}.", sheets.collect::<Vec<_>>().join(", "))
+}
+
+/// The table and sheet a change is for. With several sheets it has to say which, since a guess
+/// could write over the wrong one.
+fn target(app: &App, table: &str, sheet: Option<&str>) -> Result<(usize, usize), String> {
+    let i = find(app, table)?;
+    let doc = &app.docs[i];
+    match sheet {
+        Some(id) => Ok((i, find_sheet(app, i, id)?)),
+        None if doc.sheets.len() == 1 => Ok((i, 0)),
+        None => Err(format!(
+            "This table has several sheets, so say which with `sheet`. {}",
+            its_sheets(doc)
+        )),
+    }
+}
+
 /// Refuses to move cells around under a half-typed entry, which would land in the wrong place.
-fn not_typing(app: &App, i: usize) -> Result<(), String> {
-    if i == app.open && app.editing.is_some() {
+fn not_typing(app: &App, i: usize, k: usize) -> Result<(), String> {
+    if i == app.open && k == app.doc().active() && app.editing.is_some() {
         return Err("The person is typing in a cell of this table. Try again shortly.".into());
     }
     Ok(())
@@ -347,10 +504,10 @@ fn used(sheet: &Sheet) -> Option<Rect> {
     (cols > 0).then(|| Rect::new(Pos::new(0, 0), Pos::new(cols - 1, rows - 1)))
 }
 
-/// Runs `f` with a table's sheet and its current results.
-fn with_results<T>(app: &App, i: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T {
-    let sheet = &app.docs[i].sheet;
-    if i == app.open {
+/// Runs `f` with a sheet and its current results.
+fn with_results<T>(app: &App, i: usize, k: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T {
+    let sheet = &app.docs[i].sheets[k].grid;
+    if i == app.open && k == app.doc().active() {
         return f(sheet, &app.calc);
     }
     let mut calc = Calc::default();
@@ -358,26 +515,54 @@ fn with_results<T>(app: &App, i: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T
     f(sheet, &calc)
 }
 
+/// Which sheet a reply is about.
+fn named(doc: &Doc, k: usize) -> Json {
+    let s = &doc.sheets[k];
+    json!({"id": s.id.to_string(), "name": s.name})
+}
+
 fn list(app: &App) -> Json {
     let tables = app.docs.iter().enumerate().map(|(i, d)| {
         json!({
             "id": d.id,
             "title": d.title,
-            "used": used(&d.sheet).map(|r| r.to_string()),
+            "used": used(&d.sheets[0].grid).map(|r| r.to_string()),
             "on_screen": i == app.open,
+            "sheets": sheets(app, i),
         })
     });
     json!({"tables": tables.collect::<Vec<_>>()})
 }
 
+fn sheets(app: &App, i: usize) -> Json {
+    let doc = &app.docs[i];
+    let sheets = doc.sheets.iter().enumerate().map(|(k, s)| {
+        json!({
+            "id": s.id.to_string(),
+            "name": s.name,
+            "used": used(&s.grid).map(|r| r.to_string()),
+            "on_screen": i == app.open && k == doc.active(),
+        })
+    });
+    sheets.collect()
+}
+
+fn list_sheets(app: &App, a: Table) -> Reply {
+    let i = find(app, &a.table)?;
+    let doc = &app.docs[i];
+    Ok(json!({"id": doc.id, "title": doc.title, "sheets": sheets(app, i)}))
+}
+
 fn read(app: &App, a: Read) -> Reply {
     let i = find(app, &a.table)?;
+    let k = (a.sheet.as_deref()).map_or(Ok(0), |id| find_sheet(app, i, id))?;
     let asked = a.range.as_deref().map(rect).transpose()?;
-    Ok(with_results(app, i, |sheet, calc| {
+    Ok(with_results(app, i, k, |sheet, calc| {
         let doc = &app.docs[i];
         let mut out = json!({
             "id": doc.id,
             "title": doc.title,
+            "sheet": named(doc, k),
             "header": sheet.header,
             "used": used(sheet).map(|r| r.to_string()),
         });
@@ -459,11 +644,14 @@ fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) {
     }
 }
 
-/// What an agent needs to check an edit: the formulas it wrote, and every error in the table.
-fn report(app: &App, id: &str, wrote: Option<Rect>) -> Reply {
+/// What an agent needs to check an edit: the formulas it wrote, and every error in the sheet.
+/// Edited tables move in the list, so this looks them up again.
+fn report(app: &App, id: &str, sheet: SheetId, wrote: Option<Rect>) -> Reply {
     let i = find(app, id)?;
-    Ok(with_results(app, i, |sheet, calc| {
-        let mut out = json!({"id": id, "title": app.docs[i].title});
+    let k = find_sheet(app, i, &sheet.to_string())?;
+    Ok(with_results(app, i, k, |sheet, calc| {
+        let doc = &app.docs[i];
+        let mut out = json!({"id": id, "title": doc.title, "sheet": named(doc, k)});
         if let Some(r) = wrote {
             let results: Map<String, Json> = sheet
                 .filled(r)
@@ -500,24 +688,24 @@ fn create(app: &mut App, a: Create, tx: &mut Tx) -> Reply {
     let mut sheet = Sheet::default();
     sheet.header = a.header;
     enter(&mut sheet, start, &a.rows);
-    app.add_doc(a.title.trim(), sheet);
+    app.add_doc(a.title.trim(), vec![NamedSheet::first(sheet)]);
     app.touched_at(0, tx);
     let id = app.docs[0].id.clone();
-    report(app, &id, wrote)
+    report(app, &id, store::FIRST, wrote)
 }
 
 fn write(app: &mut App, a: Write, tx: &mut Tx) -> Reply {
-    let i = find(app, &a.table)?;
+    let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
     let start = cell(&a.start)?;
     let wrote = block(start, &a.rows)?;
-    let id = app.docs[i].id.clone();
-    app.change_at(i, tx, |s| enter(s, start, &a.rows));
-    report(app, &id, wrote)
+    let (id, on) = ids(app, i, k);
+    app.change_at(i, k, tx, |s| enter(s, start, &a.rows));
+    report(app, &id, on, wrote)
 }
 
 fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
-    let i = find(app, &a.table)?;
-    let sheet = &app.docs[i].sheet;
+    let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
+    let sheet = &app.docs[i].sheets[k].grid;
     let rects = a
         .range
         .split(',')
@@ -546,8 +734,8 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
     if a.decimals.flatten().is_some_and(|d| d > 10) {
         return Err("decimals goes up to 10.".into());
     }
-    let id = app.docs[i].id.clone();
-    app.change_at(i, tx, |s| {
+    let (id, on) = ids(app, i, k);
+    app.change_at(i, k, tx, |s| {
         for &r in &rects {
             s.restyle(r, |st| {
                 st.bold = a.bold.unwrap_or(st.bold);
@@ -563,12 +751,12 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
             })
         }
     });
-    report(app, &id, None)
+    report(app, &id, on, None)
 }
 
 fn lines(app: &mut App, a: Lines, delete: bool, tx: &mut Tx) -> Reply {
-    let i = find(app, &a.table)?;
-    not_typing(app, i)?;
+    let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
+    not_typing(app, i, k)?;
     let row = a.at.trim().parse::<u32>().ok();
     let (cols, at) = match row {
         Some(n) if (1..=MAX_ROWS).contains(&n) => (false, n - 1),
@@ -577,22 +765,22 @@ fn lines(app: &mut App, a: Lines, delete: bool, tx: &mut Tx) -> Reply {
     };
     let max = if cols { MAX_COLS } else { MAX_ROWS };
     let count = a.count.unwrap_or(1).min(max);
-    let in_use = app.docs[i].sheet.used();
+    let in_use = app.docs[i].sheets[k].grid.used();
     let in_use = if cols { in_use.0 } else { in_use.1 };
     if !delete && in_use + count > max {
         return Err("That would push cells off the end of the table.".into());
     }
     let count = i64::from(count) * if delete { -1 } else { 1 };
-    let id = app.docs[i].id.clone();
-    app.change_at(i, tx, |s| s.splice(Splice { cols, at, count }));
-    report(app, &id, None)
+    let (id, on) = ids(app, i, k);
+    app.change_at(i, k, tx, |s| s.splice(Splice { cols, at, count }));
+    report(app, &id, on, None)
 }
 
 fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
-    let i = find(app, &a.table)?;
-    not_typing(app, i)?;
+    let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
+    not_typing(app, i, k)?;
     let col = column(&a.column)?;
-    let sheet = &app.docs[i].sheet;
+    let sheet = &app.docs[i].sheets[k].grid;
     let region = match &a.range {
         Some(range) => {
             let r = rect(range)?;
@@ -609,39 +797,123 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
         None => sheet.sort_region(Pos::new(col, u32::from(sheet.header))),
     };
     let region = region.ok_or("There aren’t two filled rows there to sort.")?;
-    let values = with_results(app, i, |_, calc| calc.values().clone());
-    let id = app.docs[i].id.clone();
-    app.change_at(i, tx, |s| s.sort(region, col, a.descending, &values));
-    let mut out = report(app, &id, None)?;
+    let values = with_results(app, i, k, |_, calc| calc.values().clone());
+    let (id, on) = ids(app, i, k);
+    app.change_at(i, k, tx, |s| s.sort(region, col, a.descending, &values));
+    let mut out = report(app, &id, on, None)?;
     out["sorted"] = json!(region.to_string());
     Ok(out)
 }
 
 fn update(app: &mut App, a: Update, tx: &mut Tx) -> Reply {
     let i = find(app, &a.table)?;
-    let id = app.docs[i].id.clone();
     let widths = a
         .widths
         .iter()
         .map(|(name, w)| Ok((column(name)?, *w)))
         .collect::<Result<Vec<_>, String>>()?;
-    if let Some(title) = &a.title {
-        app.rename_at(i, title.trim(), tx)?;
+    // The name is the whole table's. The rest is one sheet's.
+    let k = if a.sheet.is_some() || a.header.is_some() || !widths.is_empty() {
+        target(app, &a.table, a.sheet.as_deref())?.1
+    } else {
+        app.docs[i].active()
+    };
+    if a.title.is_some() && i == app.open && app.is_renaming() {
+        return Err("The person is renaming this table. Try again shortly.".into());
     }
-    let i = find(app, &id)?;
-    app.change_at(i, tx, |s| {
+    let (id, on) = ids(app, i, k);
+    app.edit_at(i, on, tx, |doc| {
+        if let Some(title) = &a.title {
+            doc.title = title.trim().into();
+        }
+        let s = &mut doc.sheets[k].grid;
         s.header = a.header.unwrap_or(s.header);
         for (col, w) in widths {
             s.set_width(col, w);
         }
     });
-    report(app, &id, None)
+    report(app, &id, on, None)
 }
 
-fn open(app: &mut App, a: Open, tx: &mut Tx) -> Reply {
+/// The ids of a table and one of its sheets, which stay theirs as an edit moves them.
+fn ids(app: &App, i: usize, k: usize) -> (String, SheetId) {
+    (app.docs[i].id.clone(), app.docs[i].sheets[k].id)
+}
+
+fn open(app: &mut App, a: Table, tx: &mut Tx) -> Reply {
     let i = find(app, &a.table)?;
-    not_typing(app, app.open)?;
+    not_typing(app, app.open, app.doc().active())?;
     let id = app.docs[i].id.clone();
     app.select_doc(&id, tx);
-    Ok(json!({"id": id}))
+    Ok(json!({"id": id, "sheet": named(app.doc(), app.doc().active())}))
+}
+
+/// Adds what the person should hear when a table first gets a form older versions can't open.
+fn with_note(app: &App, was_plain: bool, mut out: Json) -> Json {
+    if was_plain && app.link.dir.is_some() {
+        out["note"] = json!(
+            "This table is kept in a folder. Other computers that use the folder need a version of \
+             Tables with sheets to open it. Tell the person."
+        );
+    }
+    out
+}
+
+fn create_sheet(app: &mut App, a: NewSheet, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let name = app.docs[i].check_name(&a.name, None)?;
+    let start = Pos::new(0, 0);
+    let wrote = block(start, &a.rows)?;
+    let mut grid = Sheet::default();
+    grid.header = a.header;
+    enter(&mut grid, start, &a.rows);
+    let (id, was_plain) = (app.docs[i].id.clone(), app.docs[i].is_plain());
+    let on = app.add_sheet_at(i, name, grid, None, tx)?;
+    Ok(with_note(app, was_plain, report(app, &id, on, wrote)?))
+}
+
+fn open_sheet(app: &mut App, a: OneSheet, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let k = find_sheet(app, i, &a.sheet)?;
+    not_typing(app, app.open, app.doc().active())?;
+    let (id, on) = ids(app, i, k);
+    app.select_doc(&id, tx);
+    app.show_sheet(on, tx);
+    Ok(json!({"id": id, "sheet": named(app.doc(), app.doc().active())}))
+}
+
+fn rename_sheet(app: &mut App, a: RenameSheet, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let k = find_sheet(app, i, &a.sheet)?;
+    let (id, on) = ids(app, i, k);
+    if i == app.open && app.naming.is_some() {
+        return Err("The person is renaming a sheet of this table. Try again shortly.".into());
+    }
+    let name = app.docs[i].check_name(&a.name, Some(on))?;
+    let was_plain = app.docs[i].is_plain();
+    app.edit_at(i, on, tx, |doc| doc.sheets[k].name = name);
+    Ok(with_note(app, was_plain, report(app, &id, on, None)?))
+}
+
+fn duplicate_sheet(app: &mut App, a: CopySheet, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let k = find_sheet(app, i, &a.sheet)?;
+    let name = (a.name.as_deref())
+        .map(|name| app.docs[i].check_name(name, None))
+        .transpose()?;
+    let (id, was_plain) = (app.docs[i].id.clone(), app.docs[i].is_plain());
+    let on = app.duplicate_sheet_at(i, k, name, tx)?;
+    Ok(with_note(app, was_plain, report(app, &id, on, None)?))
+}
+
+fn move_sheet(app: &mut App, a: MoveSheet, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let k = find_sheet(app, i, &a.sheet)?;
+    let len = app.docs[i].sheets.len();
+    if !(1..=len).contains(&a.position) {
+        return Err(format!("position goes from 1 to {len}."));
+    }
+    let id = app.docs[i].id.clone();
+    app.move_sheet_at(i, k, a.position - 1, tx);
+    list_sheets(app, Table { table: id })
 }

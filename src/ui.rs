@@ -12,6 +12,7 @@ use crate::app::{App, Popover, now_ms, now_serial};
 use crate::edit::Place;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
 use crate::grid;
+use crate::sheets;
 use crate::store::{self, Doc};
 use crate::swipe;
 use crate::theme::{PACE, Theme, font, icons, theme};
@@ -47,7 +48,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(t.bg)
         .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
         .child(formula_bar(app, &t, hair))
-        .child(grid::view(app, &t, &kit, hair));
+        .child(grid::view(app, &t, &kit, hair))
+        .child(sheets::strip(app, &t, hair));
     let mut root = row()
         .w_full()
         .h_full()
@@ -94,7 +96,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     root.time_scale(PACE)
 }
 
-fn button(t: &Theme, key: &str, label: &str) -> El {
+pub fn button(t: &Theme, key: &str, label: &str) -> El {
     el().key(key.to_string())
         .role("button")
         .label(label.to_string())
@@ -108,7 +110,7 @@ fn button(t: &Theme, key: &str, label: &str) -> El {
         .press(t.press)
 }
 
-fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
+pub fn icon_button(t: &Theme, key: &str, label: &str, glyph: &'static Icon, on: bool) -> El {
     let b =
         button(t, key, label).child(icon(glyph, 18.0).color(if on { t.accent } else { t.muted }));
     if on { b.fill(on_fill(t)) } else { b }
@@ -119,13 +121,13 @@ fn on_fill(t: &Theme) -> Color {
     t.accent.alpha(0.13)
 }
 
-fn command(id: &'static str) -> impl Fn(&mut App, &mut Tx) {
+pub fn command(id: &'static str) -> impl Fn(&mut App, &mut Tx) {
     move |s, tx| {
         s.command(id, tx);
     }
 }
 
-fn open_menu(tx: &mut Tx, menu: PopupMenu, anchor: &str) {
+pub fn open_menu(tx: &mut Tx, menu: PopupMenu, anchor: &str) {
     tx.popup_menu(menu, anchor, |s: &mut App, id, tx| {
         if let Some(id) = id {
             s.command(id, tx);
@@ -507,19 +509,31 @@ fn deleted_pick(s: &mut App, id: &str, picked: Option<&str>, tx: &mut Tx) {
 /// Deletes a deleted table for good once the person says so, as Notes asks. Where there is no
 /// native alert to ask with, as in tests and browsers, it deletes straight away.
 fn purge_asking(s: &mut App, id: &str, tx: &mut Tx) {
+    if ask(
+        "Are you sure you want to delete the table permanently?",
+        "You cannot undo this action.",
+        "Delete",
+    ) {
+        s.purge(id, tx);
+    }
+}
+
+/// Puts a question in a native alert. Without one to show, the answer is yes.
+pub fn ask(question: &str, detail: &str, yes: &str) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let answer =
-            rune::MessageDialog::new("Are you sure you want to delete the table permanently?")
-                .detail("You cannot undo this action.")
-                .button(rune::MessageButton::default_action("Delete"))
-                .button(rune::MessageButton::cancel("Cancel"))
-                .try_show();
-        if answer.is_supported() && answer.clicked() != Some(0) {
-            return;
-        }
+        let answer = rune::MessageDialog::new(question)
+            .detail(detail)
+            .button(rune::MessageButton::default_action(yes))
+            .button(rune::MessageButton::cancel("Cancel"))
+            .try_show();
+        !answer.is_supported() || answer.clicked() == Some(0)
     }
-    s.purge(id, tx);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (question, detail, yes);
+        true
+    }
 }
 
 /// Above the deleted tables: what they are, and how long they're kept.
@@ -699,16 +713,17 @@ fn preview(app: &App, d: &Doc, open: bool) -> String {
     }
 }
 
-/// What the first cells of column A show, formulas included.
+/// What the first cells of column A show, formulas included. The first sheet speaks for the
+/// table whichever is on screen.
 fn grid_words(app: &App, d: &Doc, open: bool) -> Vec<String> {
-    let sheet = &d.sheet;
+    let sheet = &d.sheets[0].grid;
     let first = u32::from(sheet.header);
     let cells: Vec<Pos> = (first..sheet.used().1.min(first + 8))
         .map(|r| Pos::new(0, r))
         .collect();
-    // Only the open table has results; another needs its own only when formulas fill column A.
+    // Only the sheet on screen has results; another needs its own only when formulas fill column A.
     let own;
-    let calc = if open {
+    let calc = if open && d.active() == 0 {
         Some(&app.calc)
     } else if cells
         .iter()

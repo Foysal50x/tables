@@ -49,7 +49,7 @@ impl App {
         let end = text.len();
         self.input = TextEdit::new(text);
         self.input.set_caret(end);
-        self.doc_mut().sel = crate::store::Selection::cell(pos);
+        self.doc_mut().sheet_mut().sel = crate::store::Selection::cell(pos);
         self.editing = Some(Editing {
             pos,
             place,

@@ -5,7 +5,7 @@ use rune::{Env, GesturePhase, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 use crate::app::App;
 use crate::engine::Pos;
-use crate::store::{self, Doc};
+use crate::store::{self, Doc, NamedSheet};
 
 struct Window {
     rt: Runtime<App>,
@@ -353,7 +353,7 @@ fn fills_come_in_shades_and_older_tailwind_fills_still_draw() {
     assert!(saved.contains(r#""fill":"Deep Blue""#), "{saved}");
     assert!(saved.contains(r#""fill":"Blue""#), "{saved}");
     let older = saved.replace(r#""fill":"Deep Blue""#, r#""fill":"Sky 400""#);
-    let back = store::Saved::parse(&older).unwrap().sheet();
+    let back = store::Saved::parse(&older).unwrap().sheets().remove(0).grid;
     let fill = back.style(pos("A1")).fill.unwrap();
     assert_eq!(fill.fixed(), Some(0x00BCFF));
     assert_eq!(String::from(fill), "Sky 400");
@@ -516,7 +516,7 @@ fn a_saved_table_opens_as_it_was() {
     store::save_ids(&mut prefs, std::slice::from_ref(doc));
     let back: Vec<Doc> = store::load(&prefs).unwrap();
     assert_eq!((back.len(), back[0].title.as_str()), (1, "Monthly Budget"));
-    assert!(back[0].sheet == doc.sheet);
+    assert!(back[0].sheet().grid == doc.sheet().grid);
 }
 
 #[test]
@@ -800,7 +800,7 @@ mod agent {
         let docs = store::load(&Prefs::at(&path)).unwrap();
         let input = |id: &str| {
             let doc = docs.iter().find(|d| d.id == id).unwrap();
-            doc.sheet.input(pos("H90")).to_string()
+            doc.sheet().grid.input(pos("H90")).to_string()
         };
         assert_eq!(
             (input(&other), input(&open)),
@@ -875,18 +875,25 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 3] = [
+const UNREADABLE: [&str; 7] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
+    include_str!("../fixtures/unreadable/newer-single.table"),
+    include_str!("../fixtures/unreadable/last-sheet-id.table"),
+    include_str!("../fixtures/unreadable/no-sheets.table"),
+    include_str!("../fixtures/unreadable/same-sheet-twice.table"),
 ];
+
+/// A table with several sheets, as written since there can be.
+const SEVERAL: &str = include_str!("../fixtures/v2/trip.table");
 
 #[test]
 fn tables_from_0_2_0_are_saved_back_byte_for_byte() {
     for text in WRITTEN_BY_0_2_0 {
         let saved = store::Saved::parse(text).unwrap();
         let (title, modified) = (saved.title.clone(), saved.modified);
-        let doc = Doc::new("id".into(), title, modified, saved.sheet());
+        let doc = Doc::with_sheets("id".into(), title, modified, saved.sheets());
         assert_eq!(store::Saved::of(&doc).json(), text);
     }
 }
@@ -903,7 +910,11 @@ fn a_table_that_cannot_be_read_is_kept_and_mentioned() {
         assert_eq!((app.docs.len(), app.unreadable), (1, 1));
 
         let mut tx = rune::Tx::default();
-        app.new_doc("Another", Default::default(), &mut tx);
+        app.new_doc(
+            "Another",
+            vec![NamedSheet::first(Default::default())],
+            &mut tx,
+        );
         app.delete_doc("good", &mut tx);
         app.settle(&mut tx);
         let ids: String = app.prefs.get("tables").unwrap();
@@ -956,6 +967,447 @@ fn the_fork_never_shares_data_or_updates_with_the_official_app() {
     assert!(!std::hint::black_box(crate::update::ENABLED));
 }
 
+mod sheets {
+    use super::*;
+
+    impl Window {
+        fn names(&self) -> Vec<String> {
+            let sheets = &self.rt.state.doc().sheets;
+            sheets.iter().map(|s| s.name.clone()).collect()
+        }
+
+        fn on_show(&self) -> String {
+            self.rt.state.doc().sheet().name.clone()
+        }
+
+        fn tab(&self, name: &str) -> String {
+            let sheets = &self.rt.state.doc().sheets;
+            let sheet = sheets.iter().find(|s| s.name == name).unwrap();
+            crate::sheets::tab_key(sheet.id)
+        }
+
+        fn show_tab(&mut self, name: &str) {
+            let tab = self.tab(name);
+            self.click(&tab);
+            self.frames(40);
+        }
+
+        fn run(&mut self, command: &str) {
+            self.rt.update(|app, tx| {
+                app.command(command, tx);
+            });
+            self.frames(2);
+        }
+
+        /// A blank table with `Sheet 1`, `Sheet 2` and `Sheet 3`, each with its name in A1.
+        fn three() -> Self {
+            let mut w = Self::blank();
+            w.keys("one\n");
+            for text in ["two\n", "three\n"] {
+                w.click("sheet-add");
+                w.keys(text);
+            }
+            w
+        }
+    }
+
+    #[test]
+    fn several_sheets_are_saved_back_byte_for_byte_in_a_form_older_versions_refuse() {
+        let saved = store::Saved::parse(SEVERAL).unwrap();
+        let doc = Doc::of("id".into(), saved);
+        assert_eq!(store::Saved::of(&doc).json(), SEVERAL);
+        // 0.2.0 needs these three, so it can't take the first sheet for the whole table.
+        let json: serde_json::Value = serde_json::from_str(SEVERAL).unwrap();
+        for field in ["header", "widths", "cells"] {
+            assert!(json.get(field).is_none());
+        }
+    }
+
+    #[test]
+    fn the_last_copy_with_a_single_sheet_is_kept_until_the_table_is_gone() {
+        let mut prefs = Prefs::memory();
+        prefs.set("table.t", WRITTEN_BY_0_2_0[0]).unwrap();
+        prefs.set("tables", "t").unwrap();
+        let mut app = App::with(prefs);
+        let mut tx = rune::Tx::default();
+        app.command("sheet-new", &mut tx);
+        app.change(&mut tx, |s| s.enter(Pos::new(0, 0), "x"));
+        app.settle(&mut tx);
+        let get = |app: &App, key: &str| app.prefs.get::<String>(key);
+        assert!(get(&app, "table.t").unwrap().starts_with("{\"version\":2"));
+        assert_eq!(get(&app, "single.t").unwrap(), WRITTEN_BY_0_2_0[0]);
+        app.delete_doc("t", &mut tx);
+        app.purge("t", &mut tx);
+        assert!(get(&app, "table.t").is_none() && get(&app, "single.t").is_none());
+    }
+
+    #[test]
+    fn sheets_and_their_cells_survive_a_restart() {
+        let mut w = Window::three();
+        w.rt.update(|app, tx| app.settle(tx));
+        let prefs = std::mem::replace(&mut w.rt.state.prefs, Prefs::memory());
+        let app = App::with(prefs);
+        let kept: Vec<(&str, &str)> = (app.doc().sheets.iter())
+            .map(|s| (s.name.as_str(), s.grid.input(pos("A1"))))
+            .collect();
+        assert_eq!(
+            kept,
+            [("Sheet 1", "one"), ("Sheet 2", "two"), ("Sheet 3", "three")]
+        );
+    }
+
+    #[test]
+    fn each_sheet_keeps_its_selection_and_scroll() {
+        let mut w = Window::three();
+        w.press(Key::PageDown, Mods::NONE);
+        w.press(Key::PageDown, Mods::NONE);
+        w.press(Key::PageDown, Mods::NONE);
+        w.frames(20);
+        let (sel, at) = (w.selected(), w.rt.state.scroll.get());
+        assert!(at[1] > 0.0);
+        w.show_tab("Sheet 1");
+        assert_eq!((w.on_show().as_str(), w.input("A1")), ("Sheet 1", "one"));
+        assert_eq!(w.rt.state.scroll.get(), [0.0, 0.0]);
+        w.show_tab("Sheet 3");
+        assert_eq!((w.selected(), w.rt.state.scroll.get()), (sel, at));
+        // The grid really is scrolled there: a press lands on the cell it shows.
+        let name = Pos::new(1, w.rt.state.sel().active.row).to_string();
+        w.click_cell(&name);
+        assert_eq!(w.selected(), name);
+    }
+
+    #[test]
+    fn a_half_typed_cell_is_kept_in_its_own_sheet() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 1");
+        w.click_cell("B2");
+        w.keys("mine");
+        w.show_tab("Sheet 2");
+        assert_eq!(w.input("B2"), "");
+        w.press(
+            Key::PageUp,
+            Mods {
+                ctrl: true,
+                ..Mods::NONE
+            },
+        );
+        assert_eq!((w.on_show().as_str(), w.input("B2")), ("Sheet 1", "mine"));
+    }
+
+    #[test]
+    fn keys_step_through_sheets_and_around_the_ends() {
+        let mut w = Window::three();
+        let both = Mods {
+            shift: true,
+            ..Mods::CMD
+        };
+        w.press(Key::Command(']'), both);
+        assert_eq!(w.on_show(), "Sheet 1");
+        w.press(Key::Command('['), both);
+        assert_eq!(w.on_show(), "Sheet 3");
+        w.press(Key::Command('n'), both);
+        assert_eq!(w.on_show(), "Sheet 4");
+    }
+
+    #[test]
+    fn undo_shows_the_sheet_it_changes() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 1");
+        w.cmd('z');
+        assert_eq!((w.on_show().as_str(), w.input("A1")), ("Sheet 3", ""));
+        w.cmd('z');
+        assert_eq!(w.names(), ["Sheet 1", "Sheet 2"]);
+        assert_eq!((w.on_show().as_str(), w.input("A1")), ("Sheet 2", "two"));
+        for _ in 0..2 {
+            w.press(
+                Key::Command('z'),
+                Mods {
+                    shift: true,
+                    ..Mods::CMD
+                },
+            );
+        }
+        assert_eq!((w.on_show().as_str(), w.input("A1")), ("Sheet 3", "three"));
+    }
+
+    #[test]
+    fn a_double_press_renames_and_a_name_in_use_is_refused() {
+        let mut w = Window::three();
+        let tab = w.tab("Sheet 2");
+        w.click(&tab);
+        w.click(&tab);
+        assert!(w.rt.state.naming.is_some());
+        w.keys("sheet 1\n");
+        assert!(w.rt.state.naming.is_some());
+        w.press(Key::Escape, Mods::NONE);
+        assert_eq!(w.names()[1], "Sheet 2");
+
+        w.run("sheet-rename");
+        w.keys("Budget\n");
+        assert_eq!(w.names(), ["Sheet 1", "Budget", "Sheet 3"]);
+        assert!(w.rt.state.naming.is_none());
+        // The keyboard is back with the grid.
+        w.keys("typed\n");
+        assert_eq!(w.on_show(), "Budget");
+        w.cmd('z');
+        w.cmd('z');
+        assert_eq!(w.names()[1], "Sheet 2");
+    }
+
+    #[test]
+    fn dragging_a_tab_moves_its_sheet() {
+        let mut w = Window::three();
+        let (from, to) = (w.tab("Sheet 1"), w.tab("Sheet 3"));
+        let (from, to) = (w.rt.find(&from).unwrap(), w.rt.find(&to).unwrap());
+        w.drag(from, to);
+        assert_eq!(w.names(), ["Sheet 2", "Sheet 3", "Sheet 1"]);
+        assert_eq!(w.on_show(), "Sheet 3");
+        w.cmd('z');
+        assert_eq!(w.names(), ["Sheet 1", "Sheet 2", "Sheet 3"]);
+        // A plain press still works after a drag.
+        w.show_tab("Sheet 2");
+        assert_eq!(w.on_show(), "Sheet 2");
+    }
+
+    #[test]
+    fn a_deleted_sheet_comes_back_whole_and_the_last_one_stays() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 2");
+        w.click_cell("A1");
+        w.cmd('b');
+        let id = w.rt.state.doc().sheet().id;
+        w.run("sheet-delete");
+        assert_eq!(w.names(), ["Sheet 1", "Sheet 3"]);
+        assert_eq!(w.input("A1"), w.rt.state.sheet().input(pos("A1")));
+        w.cmd('z');
+        assert_eq!(w.names(), ["Sheet 1", "Sheet 2", "Sheet 3"]);
+        assert_eq!((w.rt.state.doc().sheet().id, w.input("A1")), (id, "two"));
+        assert!(w.rt.state.sheet().style(pos("A1")).bold);
+        for _ in 0..5 {
+            w.run("sheet-delete");
+        }
+        assert_eq!(w.names().len(), 1);
+    }
+
+    #[test]
+    fn a_duplicate_is_a_sheet_of_its_own() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 1");
+        w.run("sheet-duplicate");
+        assert_eq!(w.names(), ["Sheet 1", "Sheet 1 copy", "Sheet 2", "Sheet 3"]);
+        w.click_cell("A1");
+        w.keys("changed\n");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "one");
+    }
+
+    #[test]
+    fn cut_cells_move_between_sheets_in_one_step() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 1");
+        w.click_cell("A1");
+        w.cmd('x');
+        w.show_tab("Sheet 2");
+        w.click_cell("C3");
+        w.cmd('v');
+        w.frames(2);
+        assert_eq!(w.input("C3"), "one");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "");
+        w.cmd('z');
+        assert_eq!((w.on_show().as_str(), w.input("C3")), ("Sheet 2", ""));
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "one");
+    }
+
+    #[test]
+    fn a_search_finds_what_is_on_any_sheet() {
+        let mut w = Window::three();
+        let id = w.rt.state.doc().id.clone();
+        w.show_tab("Sheet 1");
+        for q in ["three", "sheet 2"] {
+            w.rt.state.search = rune::TextEdit::new(q);
+            let found: Vec<&str> = w.rt.state.listed().map(|d| d.id.as_str()).collect();
+            assert_eq!(found, [id.as_str()], "{q}");
+        }
+    }
+
+    #[test]
+    fn the_list_previews_the_first_sheet_whichever_is_shown() {
+        let mut w = Window::three();
+        let key = format!("table-{}", w.rt.state.doc().id);
+        let els = w.rt.elements();
+        let entry = els.into_iter().find(|e| e.key.as_deref() == Some(&key));
+        assert_eq!(entry.unwrap().label.unwrap(), "Untitled, one");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "one");
+    }
+
+    #[test]
+    fn many_tabs_leave_room_for_the_grid_and_the_shown_one_is_in_view() {
+        let mut w = Window::blank();
+        w.rt.set_viewport((720.0, 420.0), 2.0);
+        for _ in 0..20 {
+            w.click("sheet-add");
+        }
+        w.frames(60);
+        let rect = |w: &Window, key: &str| {
+            let els = w.rt.elements();
+            let e = els.into_iter().find(|e| e.key.as_deref() == Some(key));
+            e.unwrap().rect
+        };
+        let within = |w: &Window| {
+            let (tab, view) = (rect(w, &w.tab(&w.on_show())), rect(w, "sheets-scroller"));
+            tab[0] >= view[0] - 1.0 && tab[0] + tab[2] <= view[0] + view[2] + 1.0
+        };
+        assert!(within(&w));
+        let list = rect(&w, "sheet-list");
+        assert!(list[0] + list[2] <= 720.0);
+        w.press(
+            Key::PageDown,
+            Mods {
+                ctrl: true,
+                ..Mods::NONE
+            },
+        );
+        w.frames(60);
+        assert_eq!(w.on_show(), "Sheet 1");
+        assert!(within(&w));
+    }
+
+    #[cfg(unix)]
+    mod agents {
+        use serde_json::{Value as Json, json};
+
+        use super::*;
+
+        impl Window {
+            fn ask(&mut self, tool: &str, args: Json) -> Result<Json, String> {
+                let mut reply = None;
+                self.rt
+                    .update(|app, tx| reply = Some(crate::agent::call(app, tool, args, tx)));
+                self.frames(1);
+                reply.unwrap()
+            }
+        }
+
+        #[test]
+        fn a_change_goes_to_the_sheet_named_while_another_is_on_screen() {
+            let mut w = Window::three();
+            let id = w.rt.state.doc().id.clone();
+            let first = json!({"table": id, "sheet": "1", "start": "B1", "rows": [["=1+1"]]});
+            let wrote = w.ask("write_cells", first).unwrap();
+            assert_eq!(wrote["sheet"], json!({"id": "1", "name": "Sheet 1"}));
+            assert_eq!(wrote["results"]["B1"], "2");
+            assert_eq!((w.on_show().as_str(), w.input("B1")), ("Sheet 3", ""));
+            let read = w.ask("read_table", json!({"table": id})).unwrap();
+            assert_eq!(read["sheet"]["name"], "Sheet 1");
+            assert_eq!(read["rows"], json!([["one", "2"]]));
+            w.cmd('z');
+            assert_eq!((w.on_show().as_str(), w.input("B1")), ("Sheet 1", ""));
+        }
+
+        #[test]
+        fn a_vague_or_wrong_sheet_changes_nothing() {
+            let mut w = Window::three();
+            let id = w.rt.state.doc().id.clone();
+            let before = store::Saved::of(w.rt.state.doc()).json();
+            for (tool, args, says) in [
+                (
+                    "write_cells",
+                    json!({"start": "A1", "rows": [["x"]]}),
+                    "Sheet 2",
+                ),
+                (
+                    "format_cells",
+                    json!({"range": "A1", "bold": true}),
+                    "several sheets",
+                ),
+                (
+                    "update_table",
+                    json!({"title": "T", "header": true}),
+                    "several sheets",
+                ),
+                ("sort_rows", json!({"column": "A"}), "several sheets"),
+                (
+                    "delete_rows_or_columns",
+                    json!({"at": "1"}),
+                    "several sheets",
+                ),
+                (
+                    "write_cells",
+                    json!({"sheet": "7", "start": "A1", "rows": [["x"]]}),
+                    "no sheet",
+                ),
+                ("read_table", json!({"sheet": "7"}), "no sheet"),
+                ("create_sheet", json!({"name": "SHEET 1"}), "already"),
+                ("create_sheet", json!({"name": " "}), "needs a name"),
+                ("create_sheet", json!({"name": "N", "row": []}), "row"),
+                (
+                    "rename_sheet",
+                    json!({"sheet": "1", "name": "Sheet 2"}),
+                    "already",
+                ),
+                ("move_sheet", json!({"sheet": "1", "position": 4}), "1 to 3"),
+                ("open_sheet", json!({"sheet": "Sheet 1"}), "no sheet"),
+                ("delete_sheet", json!({"sheet": "1"}), "no tool"),
+            ] {
+                let mut args = args;
+                args["table"] = json!(id);
+                let error = w.ask(tool, args).unwrap_err();
+                assert!(error.contains(says), "{tool}: {error}");
+            }
+            assert_eq!(store::Saved::of(w.rt.state.doc()).json(), before);
+        }
+
+        #[test]
+        fn sheets_can_be_made_named_moved_copied_and_shown_one_step_each() {
+            let mut w = Window::blank();
+            let id = w.rt.state.doc().id.clone();
+            let args = json!({"table": id, "name": "Food", "rows": [["Rice"], ["=1/0"]]});
+            let made = w.ask("create_sheet", args).unwrap();
+            assert_eq!(w.on_show(), "Sheet 1");
+            assert!(made["errors"]["A2"].is_string());
+            let food = made["sheet"]["id"].clone();
+            let on = |more: Json| {
+                let mut args = json!({"table": id, "sheet": food});
+                args.as_object_mut()
+                    .unwrap()
+                    .extend(more.as_object().unwrap().clone());
+                args
+            };
+            w.ask("rename_sheet", on(json!({"name": "Meals"}))).unwrap();
+            w.ask("duplicate_sheet", on(json!({}))).unwrap();
+            let moved = w.ask("move_sheet", on(json!({"position": 1}))).unwrap();
+            assert_eq!(moved["sheets"][0]["id"], food);
+            assert_eq!(w.names(), ["Meals", "Sheet 1", "Meals copy"]);
+            assert_eq!(w.on_show(), "Sheet 1");
+            w.ask("open_sheet", on(json!({}))).unwrap();
+            assert_eq!((w.on_show().as_str(), w.input("A1")), ("Meals", "Rice"));
+            for left in [3, 2, 2, 1] {
+                w.cmd('z');
+                assert_eq!(w.names().len(), left);
+            }
+        }
+
+        #[test]
+        fn a_table_updated_in_several_ways_is_undone_in_one_step() {
+            let mut w = Window::blank();
+            let id = w.rt.state.doc().id.clone();
+            let args = json!({"table": id, "title": "Plan", "header": true, "widths": {"A": 200}});
+            w.ask("update_table", args).unwrap();
+            assert_eq!(w.rt.state.title.text, "Plan");
+            w.cmd('z');
+            let app = &w.rt.state;
+            assert_eq!(
+                (app.doc().title.as_str(), app.title.text.as_str()),
+                ("", "")
+            );
+            assert!(!app.sheet().header && app.doc().undo.is_empty());
+        }
+    }
+}
+
 /// Prints how long everyday work takes on repeatable sheets. See docs/baseline.md.
 #[test]
 #[ignore = "a measurement, run by hand"]
@@ -996,12 +1448,14 @@ fn measure() {
         let json = store::Saved::of(&doc).json();
         println!("{rows} rows, {} cells, {} bytes", rows * 4, json.len());
         let mut calc = Calc::default();
-        time("  recalculate", &mut || calc.run(&doc.sheet, 46_000.0));
+        time("  recalculate", &mut || {
+            calc.run(&doc.sheet().grid, 46_000.0)
+        });
         time("  write", &mut || {
             std::hint::black_box(store::Saved::of(&doc).json());
         });
         time("  read", &mut || {
-            std::hint::black_box(store::Saved::parse(&json).unwrap().sheet());
+            std::hint::black_box(store::Saved::parse(&json).unwrap().sheets());
         });
     }
     time("open the app on its samples", &mut || {

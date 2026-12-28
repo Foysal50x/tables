@@ -228,7 +228,7 @@ pub const DEFAULT_COL_WIDTH: f32 = 104.0;
 const START_COLS: u32 = 26;
 const START_ROWS: u32 = 200;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
     widths: Rc<BTreeMap<u32, f32>>,
@@ -236,6 +236,15 @@ pub struct Sheet {
     pub header: bool,
     cols: u32,
     rows: u32,
+}
+
+impl PartialEq for Sheet {
+    /// Copies share their cells until one changes, so most comparisons read none of them.
+    fn eq(&self, other: &Self) -> bool {
+        (self.header, self.cols, self.rows) == (other.header, other.cols, other.rows)
+            && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
+            && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
+    }
 }
 
 impl Default for Sheet {
