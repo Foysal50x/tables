@@ -108,8 +108,8 @@ pub struct App {
     pub marks: Marks,
     /// An earlier version of the open table, on screen in its place.
     pub viewing: Option<Viewing>,
-    /// For what the browser answers later.
-    #[cfg(target_arch = "wasm32")]
+    /// For what is answered later, by the browser or another thread.
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     pub handle: Option<rune::AppHandle<Self>>,
     /// How dates typed here are read.
     pub dates: Order,
@@ -207,7 +207,7 @@ impl App {
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
             viewing: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
             handle: None,
             dates: Order::default(),
             sidebar: true,

@@ -191,9 +191,12 @@ pub fn cell_font(bold: bool, italic: bool) -> TextStyle {
     TextStyle {
         features: "'tnum' 1",
         italic,
-        ..font(13.0, if bold { 600.0 } else { 400.0 })
+        ..font(FONT_SIZE, if bold { 600.0 } else { 400.0 })
     }
 }
+
+/// How big a cell's text is.
+pub const FONT_SIZE: f32 = 13.0;
 
 /// Roughly how wide `s` draws in [`cell_font`]: enough to tell whether it fits its cell.
 pub fn text_width(s: &str, bold: bool) -> f32 {

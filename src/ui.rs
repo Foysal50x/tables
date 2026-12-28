@@ -632,6 +632,22 @@ pub fn ask(question: &str, detail: &str, yes: &str) -> bool {
     }
 }
 
+/// Says why something couldn't be done.
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+pub fn tell(what: &str, why: &str) {
+    #[cfg(not(target_arch = "wasm32"))]
+    rune::MessageDialog::new(what).detail(why).show();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let alert = js_sys::Reflect::get(&js_sys::global(), &"alert".into());
+        if let Ok(alert) = alert.map(js_sys::Function::from) {
+            alert
+                .call1(&js_sys::global(), &format!("{what} {why}").into())
+                .ok();
+        }
+    }
+}
+
 /// Above the deleted tables: what they are, and how long they're kept.
 fn deleted_head(t: &Theme) -> El {
     col()
