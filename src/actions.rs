@@ -8,11 +8,11 @@ use crate::engine::{
     Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
 };
 use crate::grid;
-use crate::store::Selection;
+use crate::store::{NamedSheet, Selection};
 
 impl App {
     pub fn select(&mut self, active: Pos, far: Pos) {
-        self.doc_mut().select(Selection { active, far });
+        self.doc_mut().sheet_mut().select(Selection { active, far });
         self.popover = None;
     }
 
@@ -72,6 +72,9 @@ impl App {
         if let Key::Command(c) = &ev.key {
             let id = match (c, shift) {
                 ('n', false) => "new",
+                ('n', true) => "sheet-new",
+                (']' | '}', true) => "sheet-next",
+                ('[' | '{', true) => "sheet-previous",
                 ('\\', _) => "sidebar",
                 _ if tx.text_focused() => return false,
                 ('z', false) => "undo",
@@ -86,6 +89,10 @@ impl App {
                 _ => return false,
             };
             return self.command(id, tx);
+        }
+        if ev.mods.ctrl && matches!(ev.key, Key::PageDown | Key::PageUp) {
+            let next = ev.key == Key::PageDown;
+            return self.command(if next { "sheet-next" } else { "sheet-previous" }, tx);
         }
         if tx.text_focused() || self.editing.is_some() {
             return false;
@@ -159,7 +166,7 @@ impl App {
         };
         let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
         match id {
-            "new" => self.new_doc("", Default::default(), tx),
+            "new" => self.new_doc("", vec![NamedSheet::first(Default::default())], tx),
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
             "paste" => tx.request_paste(),
@@ -214,7 +221,7 @@ impl App {
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
             #[cfg(not(target_arch = "wasm32"))]
-            "import" => self.import(tx),
+            "import" | "import-sheet" => self.import(id == "import-sheet", tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -226,6 +233,10 @@ impl App {
             "delete" => {
                 let id = self.doc().id.clone();
                 self.delete_doc(&id, tx);
+            }
+            _ if id.starts_with("sheet-") => {
+                let on = self.doc().sheet().id;
+                return self.sheet_command(id, on, tx);
             }
             _ => match id.split_once(':').map(|(way, col)| (way, col.parse())) {
                 Some((way @ ("sort-up" | "sort-down"), Ok(col))) => {
@@ -384,6 +395,7 @@ impl App {
         self.clip = Some(Clip {
             text,
             doc: self.doc().id.clone(),
+            sheet: self.doc().sheet().id,
             rect,
             cells,
             cut,
@@ -412,12 +424,14 @@ impl App {
             };
             let dst = Rect::new(at.min, max);
             let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
-            self.change(tx, |s| {
-                if cut {
+            let (from, to) = (self.doc().position(c.sheet), self.doc().active());
+            self.edit_at(self.open, self.doc().sheet().id, tx, |doc| {
+                if let Some(from) = from.filter(|_| cut) {
                     for p in src.iter() {
-                        s.put(p, Cell::default());
+                        doc.sheets[from].grid.put(p, Cell::default());
                     }
                 }
+                let s = &mut doc.sheets[to].grid;
                 for p in dst.iter() {
                     let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
                     let mut cell = cells[(dr * w + dc) as usize].clone();
@@ -477,7 +491,7 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn import(&mut self, tx: &mut Tx) {
+    fn import(&mut self, as_sheet: bool, tx: &mut Tx) {
         let options = rune::FileDialogOptions {
             title: "Import CSV".into(),
             filters: vec![(
@@ -486,7 +500,7 @@ impl App {
             )],
             ..Default::default()
         };
-        tx.open_file(options, |s: &mut Self, picked, tx| {
+        tx.open_file(options, move |s: &mut Self, picked, tx| {
             let Ok(Some(path)) = picked else { return };
             let Ok(text) = std::fs::read(&path) else {
                 return;
@@ -507,17 +521,21 @@ impl App {
             let title = path
                 .file_stem()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            s.new_doc(&title, sheet, tx);
+            if as_sheet {
+                s.new_sheet(&title, sheet, tx);
+            } else {
+                s.new_doc(&title, vec![NamedSheet::first(sheet)], tx);
+            }
         });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn export(&mut self, tx: &mut Tx) {
-        let name = if self.doc().title.is_empty() {
-            "Untitled"
-        } else {
-            &self.doc().title
-        };
+        let title = &self.doc().title;
+        let mut name = if title.is_empty() { "Untitled" } else { title }.to_string();
+        if self.doc().sheets.len() > 1 {
+            name = format!("{name} - {}", self.doc().sheet().name);
+        }
         let options = rune::FileDialogOptions {
             title: "Export CSV".into(),
             file_name: Some(format!("{}.csv", name.replace(['/', ':'], "-"))),
@@ -643,8 +661,14 @@ pub fn more_menu(app: &App) -> PopupMenu {
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
+        .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"))
         .item(PopupItem::new("export", "Export CSV…"));
-    m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
+    let copy = if app.doc().sheets.len() > 1 {
+        "Copy Sheet as CSV"
+    } else {
+        "Copy Table as CSV"
+    };
+    m.item(PopupItem::new("copy-csv", copy))
         .separator()
         .item(PopupItem::new("duplicate", "Duplicate Table"))
         .item(PopupItem::new("delete", "Delete Table").destructive(true))

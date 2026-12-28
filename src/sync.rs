@@ -590,9 +590,16 @@ impl App {
         let saved = store::raw(&self.prefs);
         for change in work.changes {
             let id = &change.id;
-            let busy = self.doc().id == *id && (self.editing.is_some() || self.is_renaming());
+            let busy = self.doc().id == *id
+                && (self.editing.is_some() || self.naming.is_some() || self.is_renaming());
             let stale = self.is_unsaved(id) || saved.get(id) != change.had.as_ref();
-            if stale || (busy && matches!(change.to, To::Remove)) {
+            // What is being typed needs its sheet to land in.
+            let typing_in = self.naming.unwrap_or(self.doc().sheet().id);
+            let uproots = match &change.to {
+                To::Remove => true,
+                To::Take(there) | To::KeepBoth(there) => !there.has_sheet(typing_in),
+            };
+            if stale || (busy && uproots) {
                 continue;
             }
             let hash = match change.to {
@@ -604,17 +611,17 @@ impl App {
                 }
                 To::Take(there) => {
                     let hash = hash(&there);
-                    self.take(id, there);
+                    self.take(id, there, tx);
                     Some(hash)
                 }
                 To::KeepBoth(there) => {
                     if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
-                        let (title, sheet) = (copy_title(&d.title), d.sheet.clone());
-                        self.add_doc(&title, sheet);
+                        let (title, sheets) = (copy_title(&d.title), d.sheets.clone());
+                        self.add_doc(&title, sheets);
                         store::save(&mut self.prefs, &self.docs[0]);
                     }
                     let hash = hash(&there);
-                    self.take(id, there);
+                    self.take(id, there, tx);
                     Some(hash)
                 }
             };
@@ -717,7 +724,7 @@ mod tests {
 
     use super::*;
     use crate::engine::{Pos, Sheet};
-    use crate::store::Doc;
+    use crate::store::{Doc, NamedSheet};
 
     /// One computer: its app and its worker, run by hand.
     struct Mac {
@@ -792,7 +799,7 @@ mod tests {
         fn set(&mut self, id: &str, cell: &str) {
             let i = self.app.docs.iter().position(|d| d.id == id).unwrap();
             self.app
-                .change_at(i, &mut self.tx, |s| s.enter(Pos::new(20, 0), cell));
+                .change_at(i, 0, &mut self.tx, |s| s.enter(Pos::new(20, 0), cell));
         }
 
         fn doc(&self, id: &str) -> Option<&Doc> {
@@ -800,7 +807,7 @@ mod tests {
         }
 
         fn cell(&self, id: &str) -> &str {
-            self.doc(id).unwrap().sheet.input(Pos::new(20, 0))
+            self.doc(id).unwrap().sheets[0].grid.input(Pos::new(20, 0))
         }
 
         fn delete(&mut self, id: &str) {
@@ -816,7 +823,11 @@ mod tests {
 
         a.set("books", "from a");
         b.set("trip", "from b");
-        a.app.new_doc("Fresh", Sheet::default(), &mut a.tx);
+        (a.app).new_doc(
+            "Fresh",
+            vec![NamedSheet::first(Sheet::default())],
+            &mut a.tx,
+        );
         let fresh = a.app.doc().id.clone();
         a.sync();
         b.sync();
@@ -1013,6 +1024,88 @@ mod tests {
         assert!(a.app.link.trouble.is_some());
         let there = std::fs::read_to_string(file(&shared.0, "trip")).unwrap();
         assert_eq!(there, newer);
+    }
+
+    #[test]
+    fn sheets_travel_and_looking_at_one_changes_nothing() {
+        let shared = Shared::new("sheets");
+        let (mut a, mut b) = (Mac::joined(&shared), Mac::joined(&shared));
+        a.app.select_doc("trip", &mut a.tx);
+        a.app.new_sheet("Packing", Sheet::default(), &mut a.tx);
+        a.app
+            .change(&mut a.tx, |s| s.enter(Pos::new(0, 0), "Socks"));
+        a.sync();
+        b.sync();
+        let names = |m: &Mac| -> Vec<String> {
+            (m.doc("trip").unwrap().sheets.iter())
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&b), ["Sheet 1", "Packing"]);
+
+        let written = std::fs::read(file(&shared.0, "trip")).unwrap();
+        b.app.select_doc("trip", &mut b.tx);
+        let packing = b.app.doc().sheets[1].id;
+        b.app.show_sheet(packing, &mut b.tx);
+        b.sync();
+        assert_eq!(std::fs::read(file(&shared.0, "trip")).unwrap(), written);
+
+        // An edit to the other sheet arrives without changing which one is on screen.
+        a.set("trip", "from a");
+        a.sync();
+        b.sync();
+        assert_eq!(b.app.doc().sheets[0].grid.input(Pos::new(20, 0)), "from a");
+        assert_eq!(b.app.doc().sheet().name, "Packing");
+    }
+
+    #[test]
+    fn a_table_changed_on_both_keeps_every_sheet_of_each() {
+        let shared = Shared::new("sheets-both");
+        let mut a = Mac::joined(&shared);
+        a.app.select_doc("trip", &mut a.tx);
+        a.app.new_sheet("Packing", Sheet::default(), &mut a.tx);
+        a.sync();
+        let mut b = Mac::joined(&shared);
+        a.set("trip", "a's");
+        let i = b.app.docs.iter().position(|d| d.id == "trip").unwrap();
+        b.app
+            .change_at(i, 1, &mut b.tx, |s| s.enter(Pos::new(0, 0), "b's"));
+        a.sync();
+        b.sync();
+        a.sync();
+        for mac in [&a, &b] {
+            assert_eq!(mac.cell("trip"), "a's");
+            let copy = (mac.app.docs.iter()).find(|d| d.title.ends_with("(copy)"));
+            let copy = copy.unwrap();
+            assert_eq!(copy.sheets.len(), 2);
+            assert_eq!(copy.sheets[1].grid.input(Pos::new(0, 0)), "b's");
+        }
+    }
+
+    #[test]
+    fn a_sheet_deleted_elsewhere_waits_for_what_is_being_typed_in_it() {
+        let shared = Shared::new("sheets-typing");
+        let mut a = Mac::joined(&shared);
+        a.app.select_doc("trip", &mut a.tx);
+        a.app.new_sheet("Packing", Sheet::default(), &mut a.tx);
+        a.sync();
+        let mut b = Mac::joined(&shared);
+        b.app.select_doc("trip", &mut b.tx);
+        let packing = b.app.doc().sheets[1].id;
+        b.app.show_sheet(packing, &mut b.tx);
+        b.app
+            .begin_edit(crate::edit::Place::Cell, Some("half"), &mut b.tx);
+        a.app.command("sheet-delete", &mut a.tx);
+        a.sync();
+        b.sync();
+        assert_eq!(
+            (b.app.doc().sheets.len(), b.app.editing.is_some()),
+            (2, true)
+        );
+        b.app.cancel_edit(&mut b.tx);
+        b.sync();
+        assert_eq!(b.app.doc().sheets.len(), 1);
+        assert_eq!(b.app.doc().sheet().name, "Sheet 1");
     }
 
     /// Macs remember these hashes. If one changes, edits and deletions made offline before an

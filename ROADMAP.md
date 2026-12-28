@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phase 0 in progress. No new user features implemented yet.  
+**Status:** Phases 0 and 1 are done: tables can have several sheets. Phase 2 is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -112,7 +112,7 @@ Maintain existing table IDs as workbook IDs. Add an optional stable sheet ID to 
 Proposed tools:
 
 - list_sheets(table), create_sheet(table, name, rows?), open_sheet(table, sheet)
-- rename_sheet(table, sheet, name), duplicate_sheet(table, sheet, name?), move_sheet(table, sheet, index)
+- rename_sheet(table, sheet, name), duplicate_sheet(table, sheet, name?), move_sheet(table, sheet, position), counting from 1
 - Keep destructive sheet removal a user-confirmed UI action initially (upstream's agents cannot delete tables). Do not expose unguarded sheet deletion.
 - Extend list_tables, create_table, read_table metadata and agent instructions. update_table also takes a sheet, since header and widths belong to one. Validate IDs, ranges, types and unknown fields before mutation; return workbook/sheet IDs and formula errors.
 
@@ -224,10 +224,10 @@ These go beyond a conventional small spreadsheet. The first four are determinist
 
 ## Implementation milestones
 
-- [ ] **M0 — Baseline:** Separate app identity and updates off; unreadable tables kept; v0.2.0 .table fixtures and damaged/newer-format cases; CI on pull requests; documented performance, accessibility and licensing.
-- [ ] **M1 — Model:** Workbook IDs, named sheets and v2 serializer with backward-compatible reading, rollback backups, stable hashes and sheet IDs, workbook undo and revision numbers, sync conflict tests.
-- [ ] **M2 — UI:** Compact tabs, keyboard navigation, sheet lifecycle, independent view state and transaction undo; verify accessibility and dark/light modes.
-- [ ] **M3 — MCP:** Sheet-aware operations, deterministic defaults, old-client compatibility and tests for invalid inputs.
+- [x] **M0 — Baseline:** Separate app identity and updates off; unreadable tables kept; v0.2.0 .table fixtures and damaged/newer-format cases; CI on pull requests; documented performance, accessibility and licensing.
+- [x] **M1 — Model:** Workbook IDs, named sheets and v2 serializer with backward-compatible reading, rollback backups, stable hashes and sheet IDs, workbook undo and revision numbers, sync conflict tests.
+- [x] **M2 — UI:** Compact tabs, keyboard navigation, sheet lifecycle, independent view state and transaction undo; verify accessibility and dark/light modes. The VoiceOver pass on a real Mac is still to do.
+- [x] **M3 — MCP:** Sheet-aware operations, deterministic defaults, old-client compatibility and tests for invalid inputs.
 - [ ] **M4 — Formula engine:** Qualified references, dependency/cycle checks and cross-sheet reference maintenance.
 - [ ] **M5a — Everyday gaps:** Find and replace, regional formats, safe import and append, version history; then highlight rules, clean up, paste values, checkboxes, Summarize by, print and the two agent tools.
 - [ ] **M5b — Productivity:** Workbook search, command palette and filters; then freeze panes, validation, templates, XLSX and small charts, individually. Merged cells last, if at all.

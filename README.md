@@ -4,6 +4,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Currency, percent and date formats, text styles, and cell colors.
+- Several sheets in one table, as tabs.
 - Sorting, filling, and undo.
 - CSV import and export.
 - Tables kept on your Mac, or in Dropbox, iCloud Drive or any other folder you choose.
@@ -24,7 +25,7 @@ Tables is written in Rust with [Rune](https://github.com/anomalyco/rune).
 
 ## Connecting Your Agents
 
-Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table.
+Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table or a sheet.
 
 To add Tables to Claude Code:
 

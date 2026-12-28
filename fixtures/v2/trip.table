@@ -1,0 +1,1 @@
+{"version":2,"title":"Trip","modified":1798000000000,"sheets":[{"id":1,"name":"Costs","header":true,"widths":[[0,180.0]],"cells":[[0,0,"Hotel",{}],[1,0,"=2*60",{"format":"Currency"}]]},{"id":1798000000001,"name":"Packing","header":false,"widths":[],"cells":[[0,0,"Socks",{"bold":true}]]}]}

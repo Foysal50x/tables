@@ -323,7 +323,7 @@ fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
         }
         Phase::Move => {
             if let Some(Hold::Resize { from, .. }) = app.hold {
-                app.doc_mut().sheet.set_width(col, from + d.dx);
+                app.doc_mut().sheet_mut().grid.set_width(col, from + d.dx);
                 app.band = band(app);
                 tx.instant();
             }
@@ -333,7 +333,7 @@ fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
             if let Some(Hold::Resize { from, .. }) = app.hold.take() {
                 let to = app.sheet().width(col);
                 if to != from {
-                    app.doc_mut().sheet.set_width(col, from);
+                    app.doc_mut().sheet_mut().grid.set_width(col, from);
                     app.change(tx, |s| s.set_width(col, to));
                 }
                 tx.instant();
