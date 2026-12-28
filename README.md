@@ -32,7 +32,7 @@ Tables is written in Rust with [Rune](https://github.com/anomalyco/rune).
 
 ## Connecting Your Agents
 
-Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table or a sheet.
+Tables speaks [MCP](https://modelcontextprotocol.io), so an agent can read, search, create, add to and edit your tables while you watch. Command-Z takes back an agent's edits one step at a time, and agents can't delete a table or a sheet.
 
 To add Tables to Claude Code:
 

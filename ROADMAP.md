@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, and print and PDF are done, the two agent tools are next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, and the two agent tools are done, workbook search is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -158,7 +158,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Checkboxes (done) | To-do and packing lists use typed text | A checkbox format for TRUE/FALSE; Space toggles it |
 | Summarize by (done) | Totals per category need hand-written SUMIF formulas | Choose a category and a number column; creates an ordinary sheet of live formulas |
 | Print and PDF (done) | The app cannot print or make a PDF | One page wide by default, with the header row repeated |
-| Agent tools | An agent must read a whole table to find a row or the end of a list | `find_cells` and `append_rows` for MCP |
+| Agent tools (done) | An agent must read a whole table to find a row or the end of a list | `find_cells` and `append_rows` for MCP |
 
 ### Then extend
 
