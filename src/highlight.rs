@@ -67,14 +67,15 @@ impl Kind {
 
 /// A rule being made or changed.
 pub struct Highlighting {
-    /// The table and sheet it is for.
+    /// The table and sheet it is for, and the table's revision its cells were chosen in.
     on: (String, SheetId),
+    revision: u64,
     range: Rect,
     kind: Kind,
     fill: Tint,
     row: bool,
-    /// The rule it takes the place of.
-    old: Option<Rule>,
+    /// The rule it takes the place of, and the text that stood for its limit.
+    old: Option<(Rule, String)>,
     trouble: Option<String>,
 }
 
@@ -105,6 +106,7 @@ impl App {
         self.rule_text = TextEdit::new("");
         self.highlighting = Some(Highlighting {
             on: (self.doc().id.clone(), self.doc().sheet().id),
+            revision: self.doc().revision,
             range,
             kind,
             fill: Tint::Red,
@@ -125,11 +127,11 @@ impl App {
             Test::Contains(s) => s.clone(),
             Test::Duplicate | Test::Overdue => String::new(),
         };
-        self.rule_text = TextEdit::new(typed);
+        self.rule_text = TextEdit::new(typed.clone());
         if let Some(h) = &mut self.highlighting {
             (h.range, h.fill, h.row) = (rule.range, rule.fill, rule.row);
             h.kind = Kind::of(&rule.test);
-            h.old = Some(rule);
+            h.old = Some((rule, typed.trim().into()));
             h.trouble = None;
         }
     }
@@ -147,22 +149,30 @@ impl App {
     /// What was typed to compare with: a number, a date, or a column by heading or letter.
     fn limit(&self, typed: &str) -> Option<Limit> {
         let typed = typed.trim();
+        let text = date::settled(typed, self.dates).unwrap_or_else(|| typed.into());
+        if Limit::number(&text).is_some() {
+            return Some(Limit::Value(text));
+        }
         let heads = || (0..self.sheet().used().0).map(|c| (c, self.column_name(c)));
         let by_heading = (heads().filter(|_| self.sheet().header))
             .find(|(_, name)| name.to_lowercase() == typed.to_lowercase())
             .map(|(c, _)| c);
-        if let Some(c) = by_heading.or_else(|| col_index(typed)) {
-            return Some(Limit::Column(c));
-        }
-        let text = date::settled(typed, self.dates).unwrap_or_else(|| typed.into());
-        Limit::number(&text).map(|_| Limit::Value(text))
+        by_heading.or_else(|| col_index(typed)).map(Limit::Column)
     }
 
     /// The rule as set up in the dialog, or what is missing.
     fn made_rule(&self, h: &Highlighting) -> Result<Rule, String> {
         let typed = self.rule_text.text.trim();
+        // What a limit shows as can stand for others too, so one left as it was is kept.
+        let kept = || {
+            let (old, was) = h.old.as_ref()?;
+            match &old.test {
+                Test::Above(limit) | Test::Below(limit) if was == typed => Some(limit.clone()),
+                _ => None,
+            }
+        };
         let limit = || {
-            (self.limit(typed))
+            (kept().or_else(|| self.limit(typed)))
                 .ok_or_else(|| "Type a number, a date, or a column such as C.".to_string())
         };
         let test = match h.kind {
@@ -188,18 +198,26 @@ impl App {
             return;
         }
         let mut rules = self.sheet().rules().to_vec();
-        // An agent or the shared folder may have changed the rules since.
-        let place = (h.old.as_ref()).and_then(|old| rules.iter().position(|r| r == old));
-        let made = self.made_rule(h).and_then(|rule| match place {
+        let place = (h.old.as_ref()).and_then(|(old, _)| rules.iter().position(|r| r == old));
+        // An agent or the shared folder may have moved the cells or changed the rule since.
+        let revision = self.doc().revision;
+        let made = match place {
+            None if h.old.is_some() => {
+                Err("This rule has changed. Close this and open the rule again.".into())
+            }
+            _ if h.revision != revision => {
+                Err("The table has changed. Check which cells this is for.".into())
+            }
             None if rules.len() >= RULE_LIMIT => Err(format!(
                 "A sheet can have {RULE_LIMIT} rules. Remove one first."
             )),
-            _ => Ok(rule),
-        });
+            _ => self.made_rule(h),
+        };
         match (made, place) {
             (Err(why), _) => {
                 if let Some(h) = &mut self.highlighting {
                     h.trouble = Some(why);
+                    h.revision = revision;
                 }
                 return;
             }
@@ -222,11 +240,17 @@ impl App {
         }
         let gone = rules.remove(k);
         if let Some(h) = &mut self.highlighting
-            && h.old.as_ref() == Some(&gone)
+            && h.old.as_ref().is_some_and(|(old, _)| *old == gone)
         {
             h.old = None;
         }
+        let is_current =
+            (self.highlighting.as_ref()).is_some_and(|h| h.revision == self.doc().revision);
         self.change(tx, |s| s.set_rules(rules));
+        let revision = self.doc().revision;
+        if let Some(h) = self.highlighting.as_mut().filter(|_| is_current) {
+            h.revision = revision;
+        }
         tx.announce("Removed.", LiveRegion::Polite);
     }
 
@@ -287,7 +311,7 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, layer: &mut Vec<El>) {
 
     let rules = app.sheet().rules().iter().enumerate().map(|(k, rule)| {
         let name = app.describe(rule);
-        let is_open = h.old.as_ref() == Some(rule);
+        let is_open = h.old.as_ref().is_some_and(|(old, _)| old == rule);
         let open = ui::button(t, &format!("rule-{k}"), &format!("Change {name}"))
             .grow(1.0)
             .min_w(0.0)

@@ -2415,6 +2415,20 @@ mod versions {
     }
 }
 
+/// Inserts a column at the left, as an agent or the shared folder may at any time.
+fn insert_column(w: &mut Window) {
+    let first = crate::engine::Splice {
+        cols: true,
+        at: 0,
+        count: 1,
+    };
+    w.rt.update(|app, tx| {
+        let sheet = app.doc().active();
+        app.splice_at(app.open, sheet, first, tx);
+    });
+    w.frames(2);
+}
+
 mod appending {
     use super::importing::{choose, picked};
     use super::*;
@@ -2491,6 +2505,19 @@ mod appending {
     }
 
     #[test]
+    fn columns_moved_meanwhile_are_found_again() {
+        let mut w = bank();
+        picked(&mut w, "import-rows", "may.csv", b"Day,Paid\nTue,4\n");
+        insert_column(&mut w);
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_some());
+        w.click("import-go");
+        w.frames(3);
+        let row = ["A3", "B3", "C3", "D3"].map(|n| w.shown(n));
+        assert_eq!(row, ["", "Tue", "", "$4.00"]);
+    }
+
+    #[test]
     fn rows_go_to_the_sheet_they_were_meant_for() {
         let mut w = bank();
         let id = w.rt.state.doc().id.clone();
@@ -2516,7 +2543,8 @@ mod appending {
 
 mod highlighting {
     use super::*;
-    use crate::engine::Tint;
+    use crate::engine::highlight::{Limit, Rule, Test};
+    use crate::engine::{Rect, Tint};
     use crate::store::Saved;
 
     /// A table with a kept heading row, spending in A and a budget in B.
@@ -2537,6 +2565,63 @@ mod highlighting {
         let all = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "C3"];
         let on = all.into_iter().filter(|n| fill(w, n).is_some());
         on.collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_limit_left_as_it_was_is_kept() {
+        let mut w = budget();
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                s.enter(Pos::new(2, 0), "Budget");
+                let rule = |limit| Rule {
+                    range: Rect::new(Pos::new(0, 0), Pos::new(0, 9)),
+                    test: Test::Above(limit),
+                    fill: Tint::Red,
+                    row: false,
+                };
+                s.set_rules(vec![
+                    rule(Limit::Value("12.345%".into())),
+                    rule(Limit::Column(2)),
+                ]);
+            });
+        });
+        w.frames(2);
+        let before = w.rt.state.sheet().rules().to_vec();
+        for k in 0..2 {
+            w.run("highlight");
+            w.click(&format!("rule-{k}"));
+            w.click("rule-save");
+            assert!(w.rt.state.highlighting.is_none());
+        }
+        assert_eq!(w.rt.state.sheet().rules(), before);
+    }
+
+    #[test]
+    fn a_rule_isnt_saved_for_cells_that_moved_meanwhile() {
+        let mut w = budget();
+        w.run("highlight");
+        w.keys("1o");
+        insert_column(&mut w);
+        w.click("rule-save");
+        // Putting the limit right doesn't stand for having seen that the table changed.
+        assert!(w.rt.state.highlighting.is_some());
+        w.press(Key::Backspace, Mods::NONE);
+        w.keys("0");
+        assert!(w.rt.state.sheet().rules().is_empty());
+        assert!(w.rt.state.sheet().rules().is_empty());
+        w.click("rule-close");
+        w.click_cell("B2");
+        w.run("highlight");
+        w.keys("10\n");
+        assert_eq!(w.rt.state.sheet().rules().len(), 1);
+        // One that moved while it was open isn't made a second time.
+        w.run("highlight");
+        w.click("rule-0");
+        insert_column(&mut w);
+        for _ in 0..2 {
+            w.click("rule-save");
+        }
+        assert_eq!(w.rt.state.sheet().rules().len(), 1);
     }
 
     #[test]
@@ -2734,6 +2819,46 @@ mod cleaning {
         w.cmd('z');
         w.run("sheet-next");
         assert_eq!(w.input("A1"), "='Sheet 1'!B5");
+    }
+
+    #[test]
+    fn formulas_on_other_sheets_that_would_break_are_counted() {
+        let mut w = pasted("Tea\t1\nTea\t1\nMilk\t2");
+        w.run("sheet-new");
+        w.click_cell("A1");
+        w.keys("='Sheet 1'!B2\n");
+        w.run("sheet-previous");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        assert!(w.rt.find("clean-note-0").is_some());
+    }
+
+    #[test]
+    fn amounts_in_two_currencies_are_no_repeat() {
+        // Nobody can say which of the two the plain 5 is, so it stays. The plain 7 is dollars.
+        let mut w = pasted("Tea\t5\nTea\t$5\nTea\t€5\nTea\t$5\nMilk\t$7\nMilk\t7");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        w.click("clean-go");
+        // Doing it again finds nothing more.
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "1");
+        assert!(w.rt.find("clean-sample-0").is_none());
+        w.click("clean-cancel");
+        let left = ["B1", "B2", "B3", "B4", "B5"].map(|n| w.input(n));
+        assert_eq!(left, ["5", "$5", "€5", "$7", ""]);
+    }
+
+    #[test]
+    fn a_heading_that_is_a_number_stays_one_beside_a_split() {
+        let mut w = pasted("2026\tx\nA B\t1");
+        w.run("header");
+        w.click_cell("A1");
+        w.run("clean");
+        importing::choose(&mut w, "clean-job", "2");
+        importing::choose(&mut w, "clean-split", "7");
+        w.click("clean-go");
+        assert_eq!((w.input("A1"), w.shown("B1").as_str()), ("2026", "2026 2"));
     }
 
     #[test]

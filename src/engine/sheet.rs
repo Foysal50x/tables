@@ -821,6 +821,14 @@ impl Results {
         self.0.get(&p).map_or(Value::Empty, |c| c.value.clone())
     }
 
+    /// The currency of an amount. Text has none, whatever its cell's format.
+    pub fn money(&self, p: Pos) -> Option<Money> {
+        let cell = self.0.get(&p)?;
+        matches!(cell.value, Value::Num(_))
+            .then(|| cell.format.money())
+            .flatten()
+    }
+
     /// What a cell shows.
     pub fn display(&self, sheet: &Sheet, p: Pos) -> String {
         self.0.get(&p).map_or_else(String::new, |c| {

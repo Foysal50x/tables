@@ -152,8 +152,20 @@ impl Value {
 }
 
 /// A currency, by its place in the list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Money(u8);
+
+/// The currency of each amount in a row, where it names one.
+pub type Currencies = Vec<Option<Money>>;
+
+impl Money {
+    /// Whether amounts can be the same money. One that names no currency can be in any.
+    pub fn may_match(a: &[Option<Self>], b: &[Option<Self>]) -> bool {
+        a.iter()
+            .zip(b)
+            .all(|(a, b)| a.is_none() || b.is_none() || a == b)
+    }
+}
 
 /// Code, symbol, name, and how many decimals amounts have.
 #[rustfmt::skip]
@@ -253,6 +265,14 @@ impl Format {
             .into_iter()
             .chain(Money::all().map(Self::Currency))
             .chain([Self::Percent, Self::Date, Self::Text])
+    }
+
+    /// The money it shows, if it does.
+    pub fn money(self) -> Option<Money> {
+        match self {
+            Self::Currency(m) => Some(m),
+            _ => None,
+        }
     }
 
     /// The first of several that says anything. Different currencies together say nothing: their

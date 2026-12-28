@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::refs::{Gone, MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::sheet::{Results, Sheet, Tint};
-use super::value::{self, Format, Value};
+use super::value::{self, Format, Money, Value};
 
 /// The most rules a sheet can have. Each looks at all of its cells after every change.
 pub const RULE_LIMIT: usize = 20;
@@ -216,15 +216,30 @@ fn matches(rule: &Rule, sheet: &Sheet, results: &Results, now: f64, cols: u32) -
                 .collect()
         }
         Test::Duplicate => {
-            let mut places: HashMap<Same, Vec<Pos>> = HashMap::new();
+            let mut places: HashMap<Same, Vec<(Pos, Option<Money>)>> = HashMap::new();
             for (p, c) in cells {
                 if let Some(same) = Same::of(&c.value) {
-                    places.entry(same).or_default().push(*p);
+                    places
+                        .entry(same)
+                        .or_default()
+                        .push((*p, results.money(*p)));
                 }
             }
-            (places.into_values().filter(|ps| ps.len() > 1))
-                .flatten()
-                .collect()
+            let mut twice = Vec::new();
+            for same in places.into_values() {
+                let mut counts: HashMap<Option<Money>, usize> = HashMap::new();
+                for (_, money) in &same {
+                    *counts.entry(*money).or_default() += 1;
+                }
+                let count = |money| counts.get(&money).copied().unwrap_or(0);
+                // An amount that names no currency can be the same as one in any.
+                let is_twice = |money: Option<Money>| match money {
+                    Some(_) => count(money) + count(None) > 1,
+                    None => same.len() > 1,
+                };
+                twice.extend(same.iter().filter(|(_, m)| is_twice(*m)).map(|(p, _)| *p));
+            }
+            twice
         }
         Test::Overdue => cells
             .filter(|(_, c)| {
