@@ -1766,6 +1766,14 @@ fn measure() {
     time("read and look", &mut || drop(plan()));
     let plan = plan();
     time("make the sheet", &mut || drop(plan.sheet(usize::MAX)));
+    let sheet = plan.sheet(usize::MAX);
+    let mut calc = crate::engine::Calc::default();
+    calc.run(&[("", &sheet)], 46_000.0);
+    let mut plan = plan;
+    time("find them all in a sheet that has them", &mut || {
+        let a = crate::engine::append::Append::new(&mut plan, &sheet, calc.on(0));
+        assert_eq!(a.known, 99_999);
+    });
 }
 
 mod find {
@@ -2046,7 +2054,7 @@ mod regions {
 mod importing {
     use super::*;
 
-    fn picked(w: &mut Window, command: &'static str, name: &str, bytes: &[u8]) {
+    pub(super) fn picked(w: &mut Window, command: &'static str, name: &str, bytes: &[u8]) {
         w.rt.update(|app, tx| {
             app.command(command, tx);
         });
@@ -2347,5 +2355,104 @@ mod versions {
         assert_eq!((shown(&w, "A1"), count(&w)), ("theirs".into(), kept + 1));
         more(&mut w, "versions");
         assert_eq!(shown(&w, "A1"), "mine");
+    }
+}
+
+mod appending {
+    use super::importing::{choose, picked};
+    use super::*;
+
+    fn bank() -> Window {
+        let mut w = Window::blank();
+        w.keys("Day\tShop\tPaid\nMon\tTea\t$3\n");
+        w
+    }
+
+    #[test]
+    fn rows_are_shown_then_added_and_undone_in_one_step() {
+        let mut w = bank();
+        picked(
+            &mut w,
+            "import-rows",
+            "may.csv",
+            b"Paid,Day,Ref\n3,Mon,a\n4,Tue,b\n",
+        );
+        assert_eq!(w.input("A3"), "");
+        w.click("import-go");
+        w.frames(3);
+        // Shop isn't in the file, and without it Monday's row is already there.
+        assert_eq!(
+            (w.shown("A3"), w.shown("B3"), w.shown("C3")),
+            ("Tue".into(), String::new(), "$4.00".into())
+        );
+        assert_eq!(
+            (w.shown("A4"), w.shown("D3")),
+            (String::new(), String::new())
+        );
+        assert_eq!(w.rt.state.sel().rect().to_string(), "A3:C3");
+        w.cmd('z');
+        assert_eq!((w.input("A2"), w.input("A3")), ("Mon", ""));
+    }
+
+    #[test]
+    fn a_column_is_sent_elsewhere_and_known_rows_can_be_added() {
+        let mut w = bank();
+        let file = b"Day,Shop,Amount\nMon,Tea,3\n";
+        picked(&mut w, "import-rows", "may.csv", file);
+        // Without the amount there is nothing new.
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_some());
+        choose(&mut w, "import-goes-2", "2");
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_some());
+        w.click("import-skip");
+        w.click("import-go");
+        w.frames(3);
+        assert_eq!(
+            (w.shown("A3"), w.shown("C3")),
+            ("Mon".into(), "$3.00".into())
+        );
+    }
+
+    #[test]
+    fn a_table_changed_meanwhile_is_looked_at_again() {
+        let mut w = bank();
+        picked(&mut w, "import-rows", "may.csv", b"Day,Paid\nTue,4\n");
+        w.rt.update(|s: &mut App, tx| {
+            s.change_at(s.open, 0, tx, |g| {
+                g.enter(Pos::new(0, 2), "Tue");
+                g.enter(Pos::new(2, 2), "4");
+            });
+        });
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_some());
+        // The agent added that very row, so there is nothing left to add.
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_some());
+        w.press(Key::Escape, Mods::NONE);
+        assert_eq!(w.input("A4"), "");
+    }
+
+    #[test]
+    fn rows_go_to_the_sheet_they_were_meant_for() {
+        let mut w = bank();
+        let id = w.rt.state.doc().id.clone();
+        picked(&mut w, "import-rows", "may.csv", b"Day,Paid\nTue,4\n");
+        w.rt.update(|app, tx| app.select_doc("budget", tx));
+        w.click("import-go");
+        w.frames(3);
+        assert_eq!(w.rt.state.doc().id, id);
+        assert_eq!(w.input("A3"), "Tue");
+    }
+
+    #[test]
+    fn a_sheet_gone_meanwhile_is_said() {
+        let mut w = bank();
+        let id = w.rt.state.doc().id.clone();
+        picked(&mut w, "import-rows", "may.csv", b"Day,Paid\nTue,4\n");
+        w.rt.update(|app, tx| app.delete_doc(&id, tx));
+        w.click("import-go");
+        w.frames(2);
+        assert!(w.rt.find("import-error").is_some());
     }
 }

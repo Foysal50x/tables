@@ -149,7 +149,8 @@ impl App {
                 | "select-all" | "find" | "find-next" | "find-previous" | "sheet-next"
                 | "sheet-previous" => {}
                 // These are about the table, not the version of it on screen.
-                "new" | "import" | "import-sheet" | "folder" | "duplicate" | "delete" => {
+                "new" | "import" | "import-sheet" | "import-rows" | "folder" | "duplicate"
+                | "delete" => {
                     self.leave_version(tx);
                 }
                 _ => {
@@ -269,7 +270,7 @@ impl App {
             "fill-down" => self.fill_edge(true, tx),
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
-            "import" | "import-sheet" => self.import(id == "import-sheet", tx),
+            "import" | "import-sheet" | "import-rows" => self.import(id, tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -712,7 +713,8 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .separator();
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
-        .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"));
+        .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"))
+        .item(PopupItem::new("import-rows", "Add CSV Rows to Sheet…"));
     #[cfg(not(target_arch = "wasm32"))]
     let m = m.item(PopupItem::new("export", "Export CSV…"));
     let copy = if app.doc().sheets.len() > 1 {

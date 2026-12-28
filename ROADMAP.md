@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import and version history are done, appending to a table is next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history and appending to a table are done, highlight rules are next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision

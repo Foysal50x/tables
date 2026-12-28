@@ -401,6 +401,12 @@ impl Plan {
         self.columns[col] = self.column(col);
     }
 
+    /// Goes back to the kind the values suggest.
+    pub fn unchoose(&mut self, col: usize) {
+        self.chosen.remove(&col);
+        self.columns[col] = self.column(col);
+    }
+
     /// Rows below the headings.
     pub fn count(&self) -> usize {
         self.rows.len() - usize::from(self.header)
