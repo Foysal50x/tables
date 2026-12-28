@@ -84,6 +84,7 @@ impl App {
                 ('[' | '{', true) => "sheet-previous",
                 ('\\', _) => "sidebar",
                 ('f', false) => "find",
+                ('p', false) => "print",
                 ('g', false) => "find-next",
                 ('g', true) => "find-previous",
                 ('v', true) => "paste-values",
@@ -181,8 +182,8 @@ impl App {
         if self.viewing.is_some() {
             match id {
                 "sidebar" | "deleted" | "agents" | "copy" | "copy-csv" | "export"
-                | "select-all" | "find" | "find-next" | "find-previous" | "sheet-next"
-                | "sheet-previous" => {}
+                | "export-pdf" | "print" | "select-all" | "find" | "find-next"
+                | "find-previous" | "sheet-next" | "sheet-previous" => {}
                 // These are about the table, not the version of it on screen.
                 "new" | "import" | "import-sheet" | "import-rows" | "folder" | "duplicate"
                 | "delete" => {
@@ -316,6 +317,10 @@ impl App {
             "import" | "import-sheet" | "import-rows" => self.import(id, tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
+            #[cfg(target_os = "macos")]
+            "export-pdf" => self.export_pdf(tx),
+            #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+            "print" => self.print(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "versions" => self.open_versions(tx),
@@ -689,16 +694,21 @@ impl App {
         delimited::write((0..rows).map(row), ',')
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn export(&mut self, tx: &mut Tx) {
+    /// What a file made from the sheet is called, without its ending.
+    pub fn file_name(&self) -> String {
         let title = &self.doc().title;
         let mut name = if title.is_empty() { "Untitled" } else { title }.to_string();
         if self.doc().sheets.len() > 1 {
             name = format!("{name} - {}", self.doc().sheet().name);
         }
+        name.replace(['/', ':'], "-")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export(&mut self, tx: &mut Tx) {
         let options = rune::FileDialogOptions {
             title: "Export CSV".into(),
-            file_name: Some(format!("{}.csv", name.replace(['/', ':'], "-"))),
+            file_name: Some(format!("{}.csv", self.file_name())),
             ..Default::default()
         };
         let csv = self.csv();
@@ -856,6 +866,10 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("import-rows", "Add CSV Rows to Sheet…"));
     #[cfg(not(target_arch = "wasm32"))]
     let m = m.item(PopupItem::new("export", "Export CSV…"));
+    #[cfg(target_os = "macos")]
+    let m = m.item(PopupItem::new("export-pdf", "Export PDF…"));
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+    let m = m.item(PopupItem::new("print", "Print…"));
     let copy = if app.doc().sheets.len() > 1 {
         "Copy Sheet as CSV"
     } else {

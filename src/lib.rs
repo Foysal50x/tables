@@ -17,6 +17,8 @@ mod highlight;
 mod import;
 #[cfg(unix)]
 mod mcp;
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+mod print;
 mod region;
 mod samples;
 mod sheets;
@@ -97,6 +99,10 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "Import CSV as Sheet…", "import-sheet"),
         item!("File", "Add CSV Rows to Sheet…", "import-rows"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
+        #[cfg(target_os = "macos")]
+        item!("File", "Export PDF…", "export-pdf"),
+        #[cfg(target_os = "macos")]
+        item!("File", "Print…", "print", "cmd+p"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
         item!("File", "Connect Claude or ChatGPT…", "agents"),
@@ -158,6 +164,11 @@ pub fn start() {
         app.on_ready(move |_| {
             sync::start(handle.clone());
             region::start(handle.clone());
+            #[cfg(target_os = "macos")]
+            {
+                let own = handle.clone();
+                handle.update(move |app, _| app.handle = Some(own));
+            }
             #[cfg(unix)]
             {
                 mcp::listen(handle.clone());
