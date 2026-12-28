@@ -225,8 +225,8 @@ impl App {
         let place = (self.docs.iter()).position(|d| d.id == id && d.revision == revision);
         let Some((i, k)) = place.and_then(|i| Some((i, self.docs[i].position(sheet)?))) else {
             // An agent or the shared folder changed it, and what was shown may be wrong now.
-            self.replan(false, |_| {
-                Err("The table has changed. Check the rows again.".into())
+            self.replan(true, |_| {
+                Err("The table has changed. Check the columns and rows again.".into())
             });
             return;
         };
