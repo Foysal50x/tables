@@ -9,6 +9,7 @@ use rune_kit::{DialogMetrics, Kit, Menu, MenuMetrics, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Popover, now_ms, now_serial};
+use crate::clean;
 use crate::edit::Place;
 use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
@@ -92,6 +93,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Vec::new();
     import::dialog(app, &t, &kit, hair, &mut layer);
     highlight::dialog(app, &t, &kit, &mut layer);
+    clean::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();

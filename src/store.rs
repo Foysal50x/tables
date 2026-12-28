@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::now_ms;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
+use crate::engine::refs::Gone;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
@@ -220,6 +221,13 @@ impl Doc {
         self.sheets[k].grid.splice(edit);
         let name = self.sheets[k].name.clone();
         self.relink(&name, |r| r.with(r.cells.spliced(edit)));
+    }
+
+    /// Removes rows of sheet `k` together. Formulas on every sheet follow the cells they name.
+    pub fn remove_rows(&mut self, k: usize, gone: &Gone) {
+        self.sheets[k].grid.remove_rows(gone);
+        let name = self.sheets[k].name.clone();
+        self.relink(&name, |r| r.with(r.cells.without(gone)));
     }
 
     /// Renames sheet `k`, in formulas too.
