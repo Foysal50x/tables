@@ -821,6 +821,11 @@ impl Results {
         self.0.get(&p).map_or(Value::Empty, |c| c.value.clone())
     }
 
+    /// The currency of an amount.
+    pub fn money(&self, p: Pos) -> Option<Money> {
+        self.0.get(&p).and_then(|c| c.format.money())
+    }
+
     /// What a cell shows.
     pub fn display(&self, sheet: &Sheet, p: Pos) -> String {
         self.0.get(&p).map_or_else(String::new, |c| {

@@ -8,7 +8,7 @@ use super::highlight::Same;
 use super::import;
 use super::refs::{Gone, MAX_COLS, Pos, Rect, Splice};
 use super::sheet::{Cell, Results, Sheet};
-use super::value::{self, ErrorKind, Format, Value};
+use super::value::{self, Currencies, ErrorKind, Format, Money, Value};
 
 /// The most columns one is split into. The last keeps what is left.
 pub const PART_LIMIT: usize = 20;
@@ -110,7 +110,7 @@ pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
     if cols.clone().any(|c| sheet.closes(Pos::new(c, last))) {
         last = last.saturating_sub(1);
     }
-    let mut seen: HashMap<Vec<Option<Same>>, u32> = HashMap::new();
+    let mut seen: HashMap<Vec<Option<Same>>, Vec<(u32, Currencies)>> = HashMap::new();
     let mut gone = Vec::new();
     let mut samples = Vec::new();
     for row in first..=last {
@@ -126,10 +126,18 @@ pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
         if key.iter().all(Option::is_none) {
             continue;
         }
-        let Some(like) = seen.get(&key) else {
-            seen.insert(key, row);
+        let money: Vec<_> = (cols.clone())
+            .map(|c| results.money(Pos::new(c, row)))
+            .collect();
+        let kept = seen.entry(key).or_default();
+        let Some((like, its)) = kept.iter_mut().find(|(_, m)| Money::may_match(m, &money)) else {
+            kept.push((row, money));
             continue;
         };
+        // Once 5 has stood for $5, it can't stand for €5 as well.
+        for (its, new) in its.iter_mut().zip(money) {
+            *its = its.or(new);
+        }
         if samples.len() < SAMPLES {
             let shown = cols
                 .clone()
@@ -138,7 +146,7 @@ pub fn repeats(sheet: &Sheet, results: &Results, range: Rect) -> Plan {
             samples.push(Sample {
                 at: format!("Row {}", row + 1),
                 before: shown.join(", "),
-                after: format!("Same as row {}", like + 1),
+                after: format!("Same as row {}", *like + 1),
             });
         }
         gone.push(row);
@@ -270,34 +278,53 @@ impl Split {
     /// Splits the kept heading the same way when it has as many parts, or numbers the new ones.
     fn head(&self, sheet: &mut Sheet) {
         let at = Pos::new(self.col, 0);
-        let heading = tidy(sheet.input(at));
-        if !sheet.header || heading.is_empty() || heading.starts_with('=') {
+        let (input, style) = (sheet.input(at), sheet.style(at));
+        if !sheet.header || input.trim().is_empty() || input.starts_with('=') {
             return;
         }
-        let style = sheet.style(at);
-        let mut heads = parts(&heading, self.at);
-        if heads.len() != self.width {
-            let more = (2..=self.width).map(|i| format!("{heading} {i}"));
-            heads = std::iter::once(heading.clone()).chain(more).collect();
-        }
-        for (i, head) in heads.into_iter().enumerate() {
+        let text = match value::parse_literal(input).0 {
+            Value::Text(text) if style.format != Format::Text => Some(tidy(&text)),
+            _ if style.format == Format::Text => Some(tidy(input)),
+            _ => None,
+        };
+        let heads = (text.as_ref())
+            .map(|text| parts(text, self.at))
+            .filter(|heads| heads.len() == self.width);
+        // One that isn't split stays as it is, before the numbered ones.
+        let kept = usize::from(heads.is_none());
+        let heads = heads.unwrap_or_else(|| {
+            let heading = text.unwrap_or_else(|| input.trim().into());
+            (1..=self.width).map(|i| format!("{heading} {i}")).collect()
+        });
+        for (i, head) in heads.into_iter().enumerate().skip(kept) {
             let input = value::text_input(head, style.format).into();
             sheet.put(Pos::new(self.col + i as u32, 0), Cell { input, style });
         }
     }
 }
 
-/// How many formulas read a row that is gone and would show #REF!. Ones that show it now, or go
-/// too, don't count.
-pub fn broken(sheet: &Sheet, gone: &Gone) -> usize {
+/// How many of a table's formulas read a row that is gone from the sheet `on` and would show
+/// #REF!. Ones that show it now, or go too, don't count.
+pub fn broken<'a>(
+    sheets: impl Iterator<Item = (&'a str, &'a Sheet)>,
+    on: &str,
+    gone: &Gone,
+) -> usize {
     let bad = ErrorKind::Ref.text();
-    (sheet.cells().iter())
-        .filter(|(p, c)| c.is_formula() && gone.moved(p.row).is_some() && !c.input.contains(bad))
-        .filter(|(_, c)| {
-            (super::parse::references(&c.input).iter())
-                .any(|(r, _)| r.sheet.is_none() && r.cells.without(gone).is_none())
-        })
-        .count()
+    let in_sheet = |(name, sheet): (&str, &Sheet)| {
+        let is_on = name == on;
+        (sheet.cells().iter())
+            .filter(|(p, c)| c.is_formula() && !(is_on && gone.moved(p.row).is_none()))
+            .filter(|(_, c)| !c.input.contains(bad))
+            .filter(|(_, c)| {
+                (super::parse::references(&c.input).iter()).any(|(r, _)| {
+                    let reads = if is_on { r.is_within(on) } else { r.names(on) };
+                    reads && r.cells.without(gone).is_none()
+                })
+            })
+            .count()
+    };
+    sheets.map(in_sheet).sum()
 }
 
 #[cfg(test)]
@@ -467,7 +494,7 @@ mod tests {
         let mut slow = s.clone();
         let rows = [2, 3, 6, 8];
         let gone = Gone::new(&rows);
-        assert_eq!(broken(&s, &gone), 4);
+        assert_eq!(broken([("", &s)].into_iter(), "", &gone), 4);
         for r in rows.iter().rev() {
             slow.splice(Splice {
                 cols: false,

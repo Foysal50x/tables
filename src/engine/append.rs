@@ -8,7 +8,7 @@ use super::date::Order;
 use super::import::{CELL_LIMIT, Kind, Plan};
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::sheet::{Calc, Cell, Results, Sheet, Style};
-use super::value::{Format, Value, grouped};
+use super::value::{Currencies, Format, Money, Value, grouped};
 
 /// How far down a sheet its headings are looked for.
 const HEAD_ROWS: u32 = 20;
@@ -275,13 +275,20 @@ impl Append {
             return;
         }
         // Counted, so that two coffees on one day are two when the sheet has only one of them.
-        let mut there: HashMap<Vec<Same>, usize> = HashMap::new();
+        let mut there: HashMap<Vec<Same>, Vec<(Currencies, usize)>> = HashMap::new();
         if let Some(last) = last.filter(|_| self.skip && !old.is_empty()) {
             for r in self.heads.map_or(0, |h| h + 1)..=last {
                 let row: Vec<Same> = (old.iter())
                     .map(|(_, to)| Same::of(results.value(Pos::new(*to, r))))
                     .collect();
-                *there.entry(row).or_default() += 1;
+                let money = (old.iter())
+                    .map(|(_, to)| results.money(Pos::new(*to, r)))
+                    .collect();
+                let like = there.entry(row).or_default();
+                match like.iter_mut().find(|(m, _)| *m == money) {
+                    Some((_, n)) => *n += 1,
+                    None => like.push((money, 1)),
+                }
             }
         }
         let first = usize::from(plan.header);
@@ -291,12 +298,20 @@ impl Append {
                 continue;
             }
             let row: Vec<Same> = old.iter().map(|(c, _)| is(*c)).collect();
-            match there.get_mut(&row) {
-                Some(n) if *n > 0 => {
+            let money: Vec<_> = (old.iter())
+                .map(|(c, _)| own.money(Pos::new(*c, r as u32)))
+                .collect();
+            let mut like: Vec<_> = (there.get_mut(&row).into_iter().flatten())
+                .filter(|(m, n)| *n > 0 && Money::may_match(m, &money))
+                .collect();
+            // One in the very same currency goes before one that names none.
+            like.sort_by_key(|(m, _)| *m != money);
+            match like.first_mut() {
+                Some((_, n)) => {
                     *n -= 1;
                     self.known += 1;
                 }
-                _ => self.rows.push(r),
+                None => self.rows.push(r),
             }
         }
     }
@@ -379,14 +394,18 @@ impl Append {
         if self.is_empty {
             0
         } else {
-            sheet.used().0.max(self.block.1)
+            let sent = self.into.iter().filter_map(|i| match i {
+                Goes::Column(c) => Some(c + 1),
+                _ => None,
+            });
+            sheet.used().0.max(sent.max().unwrap_or(0))
         }
     }
 
     /// Adds the rows, and returns where they are.
     pub fn add(&self, plan: &Plan, sheet: &mut Sheet) -> Option<Rect> {
         let mut next = self.next_col(sheet);
-        let heads = if self.is_empty { Some(0) } else { self.heads };
+        let heads = (self.heads).or((self.is_empty || sheet.header).then_some(0));
         let mut put = Vec::new();
         let mut cols: Option<(u32, u32)> = None;
         for (c, into) in self.into.iter().enumerate() {
@@ -485,6 +504,26 @@ mod tests {
         let at = a.add(&plan, &mut s).unwrap();
         assert_eq!(at, Rect::new(Pos::new(0, 3), Pos::new(2, 3)));
         assert_eq!(shown(&s)[3], "Jan 4, 2026|Milk|$7.00");
+    }
+
+    #[test]
+    fn amounts_in_two_currencies_are_two_rows() {
+        let rows = added(
+            "Shop|Paid\nTea|$5\nTea|5",
+            "Shop,Paid\nTea,€5\nTea,€5\nTea,$5\n",
+        );
+        assert_eq!(rows[3..], ["Tea|€5.00"]);
+    }
+
+    #[test]
+    fn a_new_column_beside_unmet_headings_gets_its_own() {
+        let mut s = sheet("Alpha|Beta\nx|1");
+        s.header = true;
+        let (plan, mut a) = start(&s, "Name,Cost,Notes\ny,2,hi\n");
+        a.send(2, Goes::New);
+        a.look(&plan, &s, results(&s).on(0));
+        a.add(&plan, &mut s);
+        assert_eq!(shown(&s), ["Alpha|Beta|Notes", "x|1|", "y|2|hi"]);
     }
 
     #[test]

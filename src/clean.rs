@@ -55,7 +55,11 @@ impl App {
             _ => None,
         };
         let broken = match &plan.work {
-            Work::Rows(gone) => clean::broken(sheet, gone),
+            Work::Rows(gone) => {
+                let sheets = self.doc().sheets.iter();
+                let on = &self.doc().sheet().name;
+                clean::broken(sheets.map(|s| (s.name.as_str(), &s.grid)), on, gone)
+            }
             _ => 0,
         };
         self.cleaning = Some(Cleaning {
@@ -265,7 +269,7 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, layer: &mut Vec<El>) {
     }
     if c.broken > 0 {
         notes.push(format!(
-            "{} on this sheet will show #REF!, because what they read goes.",
+            "{} will show #REF!, because what they read goes.",
             counted(c.broken, "formula")
         ));
     }
