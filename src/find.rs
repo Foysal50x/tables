@@ -236,7 +236,9 @@ impl App {
         if self.finder.query.text.is_empty() {
             return String::new();
         }
+        // Notes are about the table, not an earlier version of it.
         if let Some(note) = &self.finder.note
+            && self.viewing.is_none()
             && note.about == self.noted_about()
         {
             return note.text.clone();

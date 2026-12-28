@@ -562,29 +562,30 @@ pub fn save_over(prefs: &mut Prefs, doc: &Doc) -> bool {
 fn write(prefs: &mut Prefs, doc: &Doc, keep: Option<i64>) -> bool {
     let saved = Saved::of(doc);
     let needed = keep.is_some() || !saved.is_single();
-    if let Some(before) = (needed.then(|| prefs.get::<String>(&key(&doc.id)))).flatten() {
-        if !saved.is_single() && serde_json::from_str::<Single>(&before).is_ok() {
-            // The way back to an app that knows only single sheets.
-            prefs.set(&single_key(&doc.id), &before).ok();
-        }
-        if let Some(now) = keep
-            && let Some(old) = Saved::parse(&before)
-            && !old.is_empty()
-            && !old.has_same_sheets(&saved)
-        {
-            versions::keep(prefs, &doc.id, &before, old.modified, now);
-        }
+    let before = (needed.then(|| prefs.get::<String>(&key(&doc.id)))).flatten();
+    if let Some(before) = &before
+        && !saved.is_single()
+        && serde_json::from_str::<Single>(before).is_ok()
+    {
+        // The way back to an app that knows only single sheets.
+        prefs.set(&single_key(&doc.id), before).ok();
     }
     let json = saved.json();
-    loop {
-        if prefs.set(&key(&doc.id), &json).is_ok() {
-            return true;
-        }
+    while prefs.set(&key(&doc.id), &json).is_err() {
         // Where they share their room, the table matters more than its past.
         if !versions::make_room(prefs) {
             return false;
         }
     }
+    // After the table, so a version never takes the room the table needs.
+    if let (Some(now), Some(before)) = (keep, before)
+        && let Some(old) = Saved::parse(&before)
+        && !old.is_empty()
+        && !old.has_same_sheets(&saved)
+    {
+        versions::keep(prefs, &doc.id, &before, old.modified, now);
+    }
+    true
 }
 
 /// Every table as written, by id.

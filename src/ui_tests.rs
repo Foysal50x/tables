@@ -2322,6 +2322,19 @@ mod versions {
     }
 
     #[test]
+    fn what_replace_said_about_the_table_is_not_said_about_a_version() {
+        let mut w = edited("old\n", "=1+1\n");
+        // As after reopening the app: versions start at the same revision.
+        w.rt.update(|s: &mut App, _| s.doc_mut().revision = 0);
+        w.cmd('f');
+        w.keys("2");
+        w.click("replace-all");
+        assert!(w.rt.state.find_status().starts_with("Skipped"));
+        more(&mut w, "versions");
+        assert_eq!(w.rt.state.find_status(), "No matches");
+    }
+
+    #[test]
     fn choosing_a_table_or_making_one_leaves_the_version() {
         let mut w = edited("old\n", "new\n");
         let open = w.rt.state.doc().id.clone();
