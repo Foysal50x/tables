@@ -236,7 +236,9 @@ impl App {
         if self.finder.query.text.is_empty() {
             return String::new();
         }
+        // Notes are about the table, not an earlier version of it.
         if let Some(note) = &self.finder.note
+            && self.viewing.is_none()
             && note.about == self.noted_about()
         {
             return note.text.clone();
@@ -351,7 +353,7 @@ pub fn bar(app: &App, t: &Theme, hair: f32) -> rune::El {
         .w_full()
         .py(3.0)
         .child(find)
-        .child(replace)
+        .children(app.viewing.is_none().then_some(replace))
         .child(el().w_full().h(hair).fill(t.edge))
         .instant_changes()
 }

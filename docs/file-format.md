@@ -25,6 +25,14 @@ A cell's `format` is `Number`, `Currency`, `Percent`, `Date` or `Text`. `Currenc
 
 Dates typed in numbers are saved so that they read the same on every computer. `5/4/2026` in a saved table is always May 4. Where the region puts the day first, typing it saves `2026-04-05`.
 
+## Earlier versions
+
+A version is a table's saved text from before a later save replaced it, in the same forms as above. On a Mac each is a file, `versions/<id>/<edited>-<kept>.json`, beside the app's saved data. In a browser they are in `localStorage` with the tables. They are never put in a linked folder.
+
+- One is kept at the first change after the app opens, then at most every 10 minutes while a table changes. One is always kept before a synced copy or a restored version replaces a table.
+- After a day, the last version of each day (UTC) stays. All versions together take at most 50 MB, or 1 MB in a browser. Past that, the table whose versions take the most room loses its oldest.
+- Empty tables, and changes to only a table's name, make no version. Deleting a table for good deletes its versions.
+
 ## Files it refuses
 
 An unknown version, an unknown field, no sheets, two sheets with one ID or name, or a sheet ID above 9223372036854775807. A refused table stays saved as it is and the sidebar mentions it. Any new saved field therefore needs a new version number.

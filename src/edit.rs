@@ -47,6 +47,9 @@ impl Place {
 impl App {
     /// Edits the active cell. `typed` replaces what it holds; `None` keeps it.
     pub fn begin_edit(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
+        if self.viewing.is_some() {
+            return;
+        }
         let pos = self.sel().active;
         self.popover = None;
         let text = typed.map_or_else(|| self.editable(pos), str::to_string);

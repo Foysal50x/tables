@@ -17,6 +17,7 @@ use crate::import::Import;
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::swipe::Swipe;
+use crate::versions::Viewing;
 
 /// This fork's own, so it never shares saved tables with the official app, `app.tables`.
 pub const APP_ID: &str = "io.github.foysal50x.tables";
@@ -78,6 +79,8 @@ pub struct App {
     pub finder: Finder,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
+    /// An earlier version of the open table, on screen in its place.
+    pub viewing: Option<Viewing>,
     /// For what the browser answers later.
     #[cfg(target_arch = "wasm32")]
     pub handle: Option<rune::AppHandle<Self>>,
@@ -171,6 +174,7 @@ impl App {
             search: TextEdit::new(""),
             finder: Finder::default(),
             importing: None,
+            viewing: None,
             #[cfg(target_arch = "wasm32")]
             handle: None,
             dates: Order::default(),
@@ -210,12 +214,16 @@ impl App {
         app
     }
 
+    /// What is on screen: the open table, or an earlier version of it.
     pub fn doc(&self) -> &Doc {
-        &self.docs[self.open]
+        (self.viewing.as_ref()).map_or(&self.docs[self.open], |v| &v.doc)
     }
 
     pub fn doc_mut(&mut self) -> &mut Doc {
-        &mut self.docs[self.open]
+        match &mut self.viewing {
+            Some(v) => &mut v.doc,
+            None => &mut self.docs[self.open],
+        }
     }
 
     pub fn sheet(&self) -> &Sheet {
@@ -233,12 +241,13 @@ impl App {
 
     fn show(&mut self, i: usize) {
         self.open = i;
+        self.viewing = None;
         self.title = TextEdit::new(self.doc().title.clone());
         self.look();
     }
 
     /// Starts over with whichever sheet is now on screen.
-    fn look(&mut self) {
+    pub fn look(&mut self) {
         self.editing = None;
         self.popover = None;
         self.hold = None;
@@ -251,7 +260,7 @@ impl App {
     }
 
     /// Scrolls to where the sheet on screen was left, and shows its tab.
-    fn return_to(&self, tx: &mut Tx) {
+    pub fn return_to(&self, tx: &mut Tx) {
         let [x, y] = self.scroll.get();
         tx.scroll_to_instant(grid::SCROLLER, x, y);
         tx.scroll_into_view(crate::sheets::tab_key(self.doc().sheet().id));
@@ -259,7 +268,7 @@ impl App {
     }
 
     /// Notes how far the sheet on screen is scrolled, for coming back to it.
-    fn keep_scroll(&mut self) {
+    pub fn keep_scroll(&mut self) {
         let at = self.scroll.get();
         self.doc_mut().sheet_mut().scroll = at;
     }
@@ -305,12 +314,15 @@ impl App {
     }
 
     pub fn recalc(&mut self) {
-        let doc = &self.docs[self.open];
+        let doc = (self.viewing.as_ref()).map_or(&self.docs[self.open], |v| &v.doc);
         self.book.run(&doc.book(), now_serial());
     }
 
     /// Runs one undoable change to the sheet on screen.
     pub fn change(&mut self, tx: &mut Tx, f: impl FnOnce(&mut Sheet)) {
+        if self.viewing.is_some() {
+            return;
+        }
         self.change_at(self.open, self.doc().active(), tx, f);
     }
 
@@ -348,7 +360,7 @@ impl App {
         doc.push_undo(step);
         doc.redo.clear();
         if is_open && renamed {
-            self.title = TextEdit::new(self.doc().title.clone());
+            self.title = TextEdit::new(self.docs[i].title.clone());
         }
         let is_gone = self.docs[i].sheet().id != shown;
         self.touched_at(i, tx);
@@ -447,6 +459,7 @@ impl App {
 
     pub fn select_doc(&mut self, id: &str, tx: &mut Tx) {
         self.swipe.close();
+        self.leave_version(tx);
         if self.doc().id == id {
             return;
         }
@@ -571,7 +584,7 @@ impl App {
     /// Whether the title field holds a name still being typed.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_renaming(&self) -> bool {
-        self.title.text.trim() != self.doc().title
+        self.title.text.trim() != self.docs[self.open].title
     }
 
     /// Replaces a table with a version from elsewhere, or adds it.
@@ -585,7 +598,7 @@ impl App {
                 store::save_deleted(&mut self.prefs, &self.deleted);
             }
             let doc = Doc::of(id.into(), saved);
-            store::save(&mut self.prefs, &doc);
+            store::save_over(&mut self.prefs, &doc);
             self.docs.push(doc);
             return;
         };
@@ -598,7 +611,7 @@ impl App {
         let doc = &mut self.docs[i];
         let shown = doc.sheet().id;
         doc.take(saved);
-        store::save(&mut self.prefs, doc);
+        store::save_over(&mut self.prefs, doc);
         if i == self.open {
             if self.doc().sheet().id == shown {
                 self.recalc();
@@ -613,8 +626,8 @@ impl App {
     /// Takes the title field's text as the open table's name.
     pub fn rename(&mut self, tx: &mut Tx) {
         let title = self.title.text.trim().to_string();
-        if title != self.doc().title {
-            let on = self.doc().sheet().id;
+        if title != self.docs[self.open].title {
+            let on = self.docs[self.open].sheet().id;
             self.edit_at(self.open, on, tx, |doc| doc.title = title);
         }
     }
