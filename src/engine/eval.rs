@@ -8,7 +8,7 @@ use super::functions;
 use super::parse::{Expr, Op};
 use super::refs::{Link, Pos, Rect};
 use super::sheet::Results;
-use super::value::{ErrorKind, Format, Value};
+use super::value::{ErrorKind, Format, Money, Value};
 
 /// A cell's result and the format it shows in when the user hasn't chosen one.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,12 +98,16 @@ impl Env<'_> {
 
     /// The non-empty cells in an area, column by column.
     pub fn filled(&self, r: Area) -> impl Iterator<Item = (Pos, &Value)> {
+        self.computed(r).map(|(p, c)| (p, &c.value))
+    }
+
+    fn computed(&self, r: Area) -> impl Iterator<Item = (Pos, &Computed)> {
         self.clip(r).into_iter().flat_map(move |r| {
             (r.min.col..=r.max.col).flat_map(move |c| {
                 (self.sheets[r.sheet].values())
                     .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
                     .filter(|(_, v)| v.value != Value::Empty)
-                    .map(|(p, v)| (*p, &v.value))
+                    .map(|(p, v)| (*p, v))
             })
         })
     }
@@ -177,6 +181,8 @@ impl Env<'_> {
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
         use Format::{Auto, Currency, Date, Percent, Text};
+        let disagree =
+            |a: Format, b: Format| matches!((a, b), (Currency(a), Currency(b)) if a != b);
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {
             Expr::Ref(r) => self.area(r).map_or(Auto, |r| self.range_format(r)),
@@ -185,9 +191,11 @@ impl Env<'_> {
             Expr::Binary(op, a, b) => {
                 let (a, b) = (self.format_of(a), self.format_of(b));
                 match op {
+                    _ if disagree(a, b) => Auto,
                     Op::Sub if a == Date && b == Date => Auto,
                     Op::Add | Op::Sub => or(a, b),
-                    Op::Mul if a == Currency || b == Currency => Currency,
+                    Op::Mul if matches!(a, Currency(_)) => a,
+                    Op::Mul if matches!(b, Currency(_)) => b,
                     Op::Mul if a == Percent => b,
                     Op::Mul if b == Percent => a,
                     Op::Mul => or(a, b),
@@ -198,12 +206,8 @@ impl Env<'_> {
             }
             Expr::Call(name, args) => {
                 let first = |from: usize, to: usize| {
-                    args.iter()
-                        .take(to)
-                        .skip(from)
-                        .map(|a| self.format_of(a))
-                        .find(|f| *f != Auto)
-                        .unwrap_or(Auto)
+                    let some = args.iter().take(to).skip(from);
+                    Format::shared(some.map(|a| self.format_of(a)))
                 };
                 match name.as_str() {
                     "SUM" | "AVERAGE" | "MIN" | "MAX" | "MEDIAN" | "MODE" | "IFERROR" | "IFNA" => {
@@ -213,14 +217,10 @@ impl Env<'_> {
                     | "ABS" | "LARGE" | "SMALL" | "STDEV" | "SUMIFS" | "AVERAGEIFS" | "MINIFS"
                     | "MAXIFS" | "INDEX" => first(0, 1),
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
-                    "SUMPRODUCT" if first(0, args.len()) != Auto => {
-                        let all: Vec<_> = args.iter().map(|a| self.format_of(a)).collect();
-                        if all.contains(&Currency) {
-                            Currency
-                        } else {
-                            Auto
-                        }
-                    }
+                    "SUMPRODUCT" => Format::shared(
+                        (args.iter().map(|a| self.format_of(a)))
+                            .filter(|f| matches!(f, Currency(_))),
+                    ),
                     "IF" => first(1, 3),
                     "CHOOSE" | "IFS" => first(1, 2),
                     "XLOOKUP" => first(2, 3),
@@ -237,7 +237,10 @@ impl Env<'_> {
                         _ => Auto,
                     },
                     "TODAY" | "NOW" | "DATE" | "EDATE" | "EOMONTH" => Date,
-                    "PMT" | "FV" | "PV" | "NPV" => Currency,
+                    "PMT" | "FV" | "PV" | "NPV" => match first(0, args.len()) {
+                        f @ Currency(_) => f,
+                        _ => Currency(Money::DOLLAR),
+                    },
                     _ => Auto,
                 }
             }
@@ -247,14 +250,22 @@ impl Env<'_> {
     }
 
     /// The first format found near the top of a range, which is enough for a column of like values.
+    /// A currency has to be the only one in the whole range.
     fn range_format(&self, r: Area) -> Format {
-        self.filled(r)
+        let formats = || {
+            self.computed(r)
+                .filter(|(_, c)| matches!(c.value, Value::Num(_)))
+                .map(|(_, c)| c.format)
+        };
+        let found = formats()
             .take(8)
-            .filter_map(|(p, _)| self.sheets[r.sheet].values().get(&p))
-            .filter(|c| matches!(c.value, Value::Num(_)))
-            .map(|c| c.format)
             .find(|f| *f != Format::Auto)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if matches!(found, Format::Currency(_)) {
+            Format::shared(formats())
+        } else {
+            found
+        }
     }
 }
 

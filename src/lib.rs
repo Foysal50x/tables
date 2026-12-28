@@ -14,6 +14,7 @@ mod find;
 mod grid;
 #[cfg(unix)]
 mod mcp;
+mod region;
 mod samples;
 mod sheets;
 mod store;
@@ -143,6 +144,7 @@ pub fn start() {
         let handle = app.handle();
         app.on_ready(move |_| {
             sync::start(handle.clone());
+            region::start(handle.clone());
             #[cfg(unix)]
             {
                 mcp::listen(handle.clone());

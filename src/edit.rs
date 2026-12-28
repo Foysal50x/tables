@@ -4,10 +4,11 @@
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::app::App;
+use crate::engine::date::{self, Order};
 use crate::engine::functions::{COMMON, FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
 use crate::engine::refs::{Reference, quoted};
-use crate::engine::{Pos, Rect};
+use crate::engine::{Format, Pos, Rect};
 use crate::grid;
 use crate::store::SheetId;
 
@@ -48,7 +49,7 @@ impl App {
     pub fn begin_edit(&mut self, place: Place, typed: Option<&str>, tx: &mut Tx) {
         let pos = self.sel().active;
         self.popover = None;
-        let text = typed.unwrap_or_else(|| self.sheet().input(pos)).to_string();
+        let text = typed.map_or_else(|| self.editable(pos), str::to_string);
         let end = text.len();
         self.input = TextEdit::new(text);
         self.input.set_caret(end);
@@ -67,6 +68,21 @@ impl App {
         tx.instant();
     }
 
+    /// A cell's input as it is shown for editing. Saved dates have the month first, so where
+    /// typed ones have the day first, this has the year first.
+    pub fn editable(&self, p: Pos) -> String {
+        let input = self.sheet().input(p);
+        if self.dates == Order::Day
+            && input.contains('/')
+            && self.sheet().style(p).format != Format::Text
+            && let Some(date) =
+                date::parse(input.trim()).and_then(|n| date::pattern(n, "yyyy-mm-dd"))
+        {
+            return date;
+        }
+        input.to_string()
+    }
+
     /// The entry being typed, when its cell is on the sheet on screen.
     pub fn editing_here(&self) -> Option<&Editing> {
         (self.editing.as_ref()).filter(|e| e.sheet == self.doc().sheet().id)
@@ -77,8 +93,9 @@ impl App {
         let Some(e) = self.editing.take() else { return };
         self.look_back(e.sheet, tx);
         let text = tidy(&self.input.text, &self.doc().names());
-        if text != self.sheet().input(e.pos) {
-            self.change(tx, |s| s.enter(e.pos, &text));
+        if text != self.editable(e.pos) {
+            let dates = self.dates;
+            self.change(tx, |s| s.enter_typed(e.pos, &text, dates));
         }
         tx.blur();
         tx.instant();

@@ -9,12 +9,12 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use super::date;
+use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
 use super::parse::{self, Expr};
 use super::refs::{Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
-use super::value::{self, ErrorKind, Format, Value};
+use super::value::{self, ErrorKind, Format, Money, Value};
 
 /// A cell's colour, saved by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,7 +337,10 @@ impl Sheet {
             {
                 input.push('%');
             }
+            let is_other = matches!(format, Format::Currency(_))
+                && matches!(cell.style.format, Format::Currency(_));
             if cell.style.format == Format::Auto
+                || is_other
                 || (format == Format::Date && cell.style.format != Format::Date)
             {
                 cell.style.format = format;
@@ -345,6 +348,16 @@ impl Sheet {
         }
         cell.input = input.into();
         self.put(p, cell);
+    }
+
+    /// Enters what a person typed or pasted here, where dates may have the day first.
+    pub fn enter_typed(&mut self, p: Pos, input: &str, dates: Order) {
+        if self.style(p).format != Format::Text
+            && let Some(date) = date::settled(input, dates)
+        {
+            return self.enter(p, &date);
+        }
+        self.enter(p, input);
     }
 
     pub fn clear(&mut self, r: Rect) {
@@ -373,7 +386,16 @@ impl Sheet {
     pub fn restyle(&mut self, r: Rect, f: impl Fn(&mut Style)) {
         for p in self.trim(r).iter() {
             let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
+            let before = cell.style.format;
             f(&mut cell.style);
+            // `$5` made into euros reads €5 when it is next edited.
+            if let Format::Currency(money) = cell.style.format
+                && before != cell.style.format
+                && !cell.is_formula()
+                && let Some(input) = value::exchanged(&cell.input, money)
+            {
+                cell.input = input.into();
+            }
             self.put(p, cell);
         }
     }
@@ -758,6 +780,7 @@ impl Results {
 
     pub fn summary(&self, r: Rect) -> Summary {
         let mut s = Summary::default();
+        let mut formats = Vec::new();
         for c in r.min.col..=r.max.col {
             for (_, v) in self
                 .0
@@ -767,8 +790,8 @@ impl Results {
                     Value::Num(n) => {
                         s.sum += n;
                         s.numbers += 1;
-                        if s.format == Format::Auto {
-                            s.format = v.format;
+                        if formats.last() != Some(&v.format) {
+                            formats.push(v.format);
                         }
                     }
                     Value::Empty => continue,
@@ -777,6 +800,7 @@ impl Results {
                 s.filled += 1;
             }
         }
+        s.format = Format::shared(formats);
         s
     }
 }
@@ -849,18 +873,17 @@ impl Calc {
                     });
                     own.insert(*p, f.clone());
                 } else if !cell.input.is_empty() {
-                    let value = if cell.style.format == Format::Text {
-                        Value::text(cell.input.clone())
+                    let (value, typed) = if cell.style.format == Format::Text {
+                        (Value::text(cell.input.clone()), Format::Auto)
                     } else {
-                        value::parse_literal(&cell.input).0
+                        value::parse_literal(&cell.input)
                     };
-                    values.insert(
-                        *p,
-                        Computed {
-                            value,
-                            format: cell.style.format,
-                        },
-                    );
+                    // Tables from before other currencies have `€5` as text with no format.
+                    let format = match (cell.style.format, typed) {
+                        (Format::Auto, Format::Currency(m)) if m != Money::DOLLAR => typed,
+                        (chosen, _) => chosen,
+                    };
+                    values.insert(*p, Computed { value, format });
                 }
             }
             self.sheets.push(Results(values));

@@ -4,6 +4,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
+use crate::engine::value::Money;
 use crate::engine::{
     Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
 };
@@ -207,7 +208,7 @@ impl App {
             "right" => self.align(HAlign::Right, tx),
             "auto" => self.format(Format::Auto, tx),
             "number" => self.format(Format::Number, tx),
-            "currency" => self.format(Format::Currency, tx),
+            "currency" => self.format(Format::Currency(Money::DOLLAR), tx),
             "percent" => self.format(Format::Percent, tx),
             "date" => self.format(Format::Date, tx),
             "text" => self.format(Format::Text, tx),
@@ -255,6 +256,9 @@ impl App {
             _ if id.starts_with("sheet-") => {
                 let on = self.doc().sheet().id;
                 return self.sheet_command(id, on, tx);
+            }
+            _ if let Some(money) = id.strip_prefix("currency:").and_then(Money::from_code) => {
+                self.format(Format::Currency(money), tx);
             }
             _ => match id.split_once(':').map(|(way, col)| (way, col.parse())) {
                 Some((way @ ("sort-up" | "sort-down"), Ok(col))) => {
@@ -493,16 +497,18 @@ impl App {
                     Pos::new(at.min.col + w - 1, at.min.row + rows.len() as u32 - 1),
                 )
             };
+            let dates = self.dates;
             self.change(tx, |s| {
                 if single {
-                    dst.iter().for_each(|p| s.enter(p, &rows[0][0]));
+                    (dst.iter()).for_each(|p| s.enter_typed(p, &rows[0][0], dates));
                     return;
                 }
                 for (r, row) in rows.iter().enumerate() {
                     for (c, input) in row.iter().enumerate() {
-                        s.enter(
+                        s.enter_typed(
                             Pos::new(dst.min.col + c as u32, dst.min.row + r as u32),
                             input,
+                            dates,
                         );
                     }
                 }
@@ -547,7 +553,7 @@ impl App {
             let mut sheet = crate::engine::Sheet::default();
             for (r, row) in delimited::read(&text, sep).iter().enumerate() {
                 for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
-                    sheet.enter(Pos::new(c as u32, r as u32), input);
+                    sheet.enter_typed(Pos::new(c as u32, r as u32), input, s.dates);
                 }
             }
             sheet.header = true;
@@ -661,10 +667,18 @@ pub fn cell_menu(app: &App) -> PopupMenu {
 pub fn format_menu(app: &App) -> PopupMenu {
     let now = app.shown_format();
     let item = |id: &str, title: &str, f: Format| PopupItem::new(id, title).checked(now == f);
+    let monies = Money::all().map(|m| {
+        let title = format!("{} {}", m.symbol(), m.name());
+        item(
+            &format!("currency:{}", m.code()),
+            &title,
+            Format::Currency(m),
+        )
+    });
     PopupMenu::new()
         .item(item("auto", "Automatic", Format::Auto))
         .item(item("number", "Number", Format::Number))
-        .item(item("currency", "Currency", Format::Currency))
+        .submenu("Currency", PopupMenu::new().items(monies))
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))

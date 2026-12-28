@@ -33,7 +33,8 @@ pub fn instructions() -> String {
          tabs. With several, pass `sheet` to say which one a call is for. Put separate lists on \
          separate sheets of one table when they belong together. A formula reads another sheet of \
          its table as =SUM(Income!B2:B9), with quotes around a name that isn't one plain word: \
-         'Project Costs'!C5. Cells are named as in Excel: B2, A1:C9, \
+         'Project Costs'!C5. Write dates as 2026-12-21, since 5/4/2026 is read as May 4. Amounts \
+         can have a symbol: $5, €5, ৳5. Cells are named as in Excel: B2, A1:C9, \
          A:A. Use formulas for anything computed, so the table stays live. Right after \
          create_table, call open_table, so the person watches it take shape. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
@@ -143,7 +144,7 @@ pub fn tools() -> Vec<Json> {
                     " Each also comes Pale, Medium or Deep, such as \"Deep Blue\"; the plain name \
                      is the Light shade.",
                 ),
-                "format": {"enum": ["Auto", "Number", "Currency", "Percent", "Date", "Text"]},
+                "format": {"enum": Format::all().map(Format::id).collect::<Vec<_>>(), "description": "Currency is dollars."},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
             }),
         ),

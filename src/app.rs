@@ -9,6 +9,7 @@ use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
 use crate::edit::{Editing, Place};
+use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, date};
 use crate::find::Finder;
 use crate::grid::{self, Band};
@@ -74,6 +75,8 @@ pub struct App {
     pub tab_drag: TabDragState,
     pub search: TextEdit,
     pub finder: Finder,
+    /// How dates typed here are read.
+    pub dates: Order,
     pub sidebar: bool,
     pub popover: Option<Popover>,
     /// A context menu on platforms without native ones.
@@ -125,7 +128,13 @@ pub fn now_serial() -> f64 {
 
 impl App {
     pub fn launch() -> Self {
-        Self::with(Prefs::open(APP_ID))
+        #[cfg_attr(not(target_arch = "wasm32"), expect(unused_mut))]
+        let mut app = Self::with(Prefs::open(APP_ID));
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.dates = crate::region::system();
+        }
+        app
     }
 
     pub fn with(mut prefs: Prefs) -> Self {
@@ -155,6 +164,7 @@ impl App {
             tab_drag: TabDragState::default(),
             search: TextEdit::new(""),
             finder: Finder::default(),
+            dates: Order::default(),
             sidebar: true,
             popover: None,
             menu: None,

@@ -151,16 +151,144 @@ impl Value {
     }
 }
 
-/// How a number is shown.
+/// A currency, by its place in the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Money(u8);
+
+/// Code, symbol, name, and how many decimals amounts have.
+#[rustfmt::skip]
+const MONIES: [(&str, &str, &str, usize); 15] = [
+    ("USD", "$", "Dollar", 2),
+    ("EUR", "€", "Euro", 2),
+    ("GBP", "£", "Pound", 2),
+    ("BDT", "৳", "Taka", 2),
+    ("INR", "₹", "Rupee", 2),
+    ("JPY", "¥", "Yen or Yuan", 0),
+    ("KRW", "₩", "Won", 0),
+    ("PHP", "₱", "Peso", 2),
+    ("THB", "฿", "Baht", 2),
+    ("VND", "₫", "Dong", 0),
+    ("TRY", "₺", "Lira", 2),
+    ("ILS", "₪", "Shekel", 2),
+    ("NGN", "₦", "Naira", 2),
+    ("UAH", "₴", "Hryvnia", 2),
+    ("RUB", "₽", "Ruble", 2),
+];
+
+impl Money {
+    pub const DOLLAR: Self = Self(0);
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..MONIES.len() as u8).map(Self)
+    }
+
+    pub fn code(self) -> &'static str {
+        MONIES[self.0 as usize].0
+    }
+
+    pub fn symbol(self) -> &'static str {
+        MONIES[self.0 as usize].1
+    }
+
+    pub fn name(self) -> &'static str {
+        MONIES[self.0 as usize].2
+    }
+
+    fn places(self) -> usize {
+        MONIES[self.0 as usize].3
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::all().find(|m| m.code() == code)
+    }
+
+    /// Takes a symbol off the front of an amount.
+    fn before(s: &str) -> Option<(Self, &str)> {
+        if let Some(rest) = s.strip_prefix('$') {
+            return Some((Self::DOLLAR, rest));
+        }
+        if s.is_ascii() {
+            return None;
+        }
+        Self::all().find_map(|m| Some((m, s.strip_prefix(m.symbol())?.trim_start())))
+    }
+
+    /// Takes a symbol off the end, as in `5 €`. `5$` was always text.
+    fn after(s: &str) -> Option<(Self, &str)> {
+        if s.is_ascii() {
+            return None;
+        }
+        (Self::all().skip(1)).find_map(|m| Some((m, s.strip_suffix(m.symbol())?.trim_end())))
+    }
+}
+
+/// How a number is shown. Saved by name.
+///
+/// Versions from before there were other currencies know `Currency` and refuse `Currency EUR`,
+/// with the table it is in. A field of its own they would drop, turning euros into dollars.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub enum Format {
     #[default]
     Auto,
     Number,
-    Currency,
+    Currency(Money),
     Percent,
     Date,
     Text,
+}
+
+impl Format {
+    /// Its name in saved tables and for agents.
+    pub fn id(self) -> String {
+        match self {
+            Self::Currency(Money::DOLLAR) => "Currency".into(),
+            Self::Currency(m) => format!("Currency {}", m.code()),
+            other => format!("{other:?}"),
+        }
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Auto, Self::Number]
+            .into_iter()
+            .chain(Money::all().map(Self::Currency))
+            .chain([Self::Percent, Self::Date, Self::Text])
+    }
+
+    /// The first of several that says anything. Different currencies together say nothing: their
+    /// total is in neither.
+    pub fn shared(all: impl IntoIterator<Item = Self>) -> Self {
+        let mut all = all.into_iter().filter(|f| *f != Self::Auto);
+        let first = all.next().unwrap_or_default();
+        let is_other = |f| matches!(f, Self::Currency(_)) && f != first;
+        if matches!(first, Self::Currency(_)) && all.any(is_other) {
+            Self::Auto
+        } else {
+            first
+        }
+    }
+}
+
+impl From<Format> for String {
+    fn from(f: Format) -> Self {
+        f.id()
+    }
+}
+
+impl TryFrom<String> for Format {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        (Self::all().find(|f| f.id() == s)).ok_or_else(|| format!("{s:?} isn’t a number format."))
+    }
+}
+
+/// An amount's text with another currency's symbol in place of its own.
+pub fn exchanged(input: &str, to: Money) -> Option<String> {
+    match parse_literal(input).1 {
+        Format::Currency(from) if from != to => Some(input.replacen(from.symbol(), to.symbol(), 1)),
+        _ => None,
+    }
 }
 
 /// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
@@ -186,23 +314,23 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
-    let (currency, rest) = match rest.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, rest),
+    let (currency, rest) = match Money::before(rest).or_else(|| Money::after(rest)) {
+        Some((money, rest)) => (Some(money), rest),
+        None => (None, rest),
     };
     let (neg, rest) = match rest.strip_prefix('-') {
-        Some(rest) if currency && !neg => (true, rest),
+        Some(rest) if currency.is_some() && !neg => (true, rest),
         _ => (neg, rest),
     };
     let (percent, digits) = match rest.strip_suffix('%') {
-        Some(d) if !currency => (true, d.trim_end()),
+        Some(d) if currency.is_none() => (true, d.trim_end()),
         _ => (false, rest),
     };
     if let Some(n) = parse_number(digits) {
         let n = if neg { -n } else { n };
         let n = if percent { n / 100.0 } else { n };
         let format = match (currency, percent) {
-            (true, _) => Format::Currency,
+            (Some(money), _) => Format::Currency(money),
             (_, true) => Format::Percent,
             _ if digits.contains(',') => Format::Number,
             _ => Format::Auto,
@@ -356,11 +484,11 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
                 }
             }
         },
-        Format::Currency => {
-            let s = grouped(n, places(2));
+        Format::Currency(money) => {
+            let (s, symbol) = (grouped(n, places(money.places())), money.symbol());
             match s.strip_prefix('-') {
-                Some(s) => format!("-${s}"),
-                None => format!("${s}"),
+                Some(s) => format!("-{symbol}{s}"),
+                None => format!("{symbol}{s}"),
             }
         }
         Format::Percent => {

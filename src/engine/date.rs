@@ -81,6 +81,52 @@ fn valid(y: i64, m: i64, d: i64) -> Option<f64> {
         .then(|| serial(y, m, d))
 }
 
+/// Which comes first in a date such as `5/4/2026`, where the region decides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Month,
+    Day,
+}
+
+/// A date typed in numbers, as `2026-04-05`, when [`parse`] would read it another way or not at
+/// all. Saved text is always read month first, so a table means the same on every computer.
+pub fn settled(s: &str, order: Order) -> Option<String> {
+    let s = s.trim();
+    let sep = s.chars().find(|c| !c.is_ascii_digit())?;
+    let parts: [&str; 3] = s.split(sep).collect::<Vec<_>>().try_into().ok()?;
+    if !matches!(sep, '/' | '.' | '-')
+        || (parts.iter())
+            .any(|p| !matches!(p.len(), 1 | 2 | 4) || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let [a, b, c] = parts;
+    let short = |p: &str| p.len() <= 2;
+    let (y, m, d) = match order {
+        _ if sep == '/' && a.len() == 4 && short(b) && short(c) => (a, b, c),
+        // With dots and dashes, a short year could be a version or a phone number.
+        Order::Day if short(a) && short(b) && (c.len() == 4 || (sep == '/' && c.len() == 2)) => {
+            (c, b, a)
+        }
+        _ => return None,
+    };
+    let year = year(y)?;
+    let (m, d) = (m.parse().ok()?, d.parse().ok()?);
+    valid(year, m, d).map(|_| format!("{year:04}-{m:02}-{d:02}"))
+}
+
+/// A year of four digits, or of two, from 1950 to 2049.
+fn year(y: &str) -> Option<i64> {
+    let n = y.parse::<i64>().ok()?;
+    match y.len() {
+        4 => Some(n),
+        2 if n < 50 => Some(2000 + n),
+        2 => Some(1900 + n),
+        _ => None,
+    }
+}
+
 /// Reads `2026-12-21`, `12/21/2026`, `12/21/26`, `Dec 21, 2026`, and `21 Dec 2026`.
 pub fn parse(s: &str) -> Option<f64> {
     let num = |p: &str| {
@@ -95,12 +141,8 @@ pub fn parse(s: &str) -> Option<f64> {
         return valid(num(y)?, num(m)?, num(d)?);
     }
     if let Some([m, d, y]) = split('/') {
-        let year = match y.len() {
-            4 => num(y)?,
-            2 => num(y).map(|y| if y < 50 { 2000 + y } else { 1900 + y })?,
-            _ => return None,
-        };
-        return valid(year, num(m)?, num(d)?);
+        num(y)?;
+        return valid(year(y)?, num(m)?, num(d)?);
     }
     let words: [&str; 3] = s
         .split([' ', ','])
@@ -169,4 +211,37 @@ pub fn pattern(serial: f64, pat: &str) -> Option<String> {
         i += n;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_dates_settle_on_one_reading() {
+        for (typed, month, day) in [
+            ("5/4/2026", None, Some("2026-04-05")),
+            (" 05/04/26 ", None, Some("2026-04-05")),
+            ("5.4.2026", None, Some("2026-04-05")),
+            ("5-4-2026", None, Some("2026-04-05")),
+            ("2026/4/5", Some("2026-04-05"), Some("2026-04-05")),
+            ("29/2/2024", None, Some("2024-02-29")),
+            // Not days first, so the usual reading decides.
+            ("12/25/2026", None, None),
+            ("29/2/2026", None, None),
+            ("2026-04-05", None, None),
+            ("1.2.26", None, None),
+            ("1-2-26", None, None),
+            ("555-1234", None, None),
+            ("1/2", None, None),
+            ("1/2/3/4", None, None),
+            ("5/4/126", None, None),
+            ("a/b/2026", None, None),
+            ("৫/৪/২০২৬", None, None),
+            ("", None, None),
+        ] {
+            assert_eq!(settled(typed, Order::Month).as_deref(), month, "{typed:?}");
+            assert_eq!(settled(typed, Order::Day).as_deref(), day, "{typed:?}");
+        }
+    }
 }
