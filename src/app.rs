@@ -18,6 +18,7 @@ use crate::grid::{self, Band};
 use crate::highlight::Highlighting;
 use crate::import::Import;
 use crate::samples;
+use crate::search::Search;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::summarize::Summarizing;
 use crate::swipe::Swipe;
@@ -94,6 +95,7 @@ pub struct App {
     pub sheet_name: TextEdit,
     pub tab_drag: TabDragState,
     pub search: TextEdit,
+    pub searched: Search,
     pub finder: Finder,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
@@ -199,6 +201,7 @@ impl App {
             sheet_name: TextEdit::new(""),
             tab_drag: TabDragState::default(),
             search: TextEdit::new(""),
+            searched: Search::default(),
             finder: Finder::default(),
             importing: None,
             highlighting: None,
@@ -674,24 +677,5 @@ impl App {
             let on = self.docs[self.open].sheet().id;
             self.edit_at(self.open, on, tx, |doc| doc.title = title);
         }
-    }
-
-    /// The tables that match the search, in list order.
-    pub fn listed(&self) -> impl Iterator<Item = &Doc> {
-        let q = self.search.text.trim().to_lowercase();
-        let docs: Box<dyn Iterator<Item = &Doc>> = if self.showing_deleted {
-            Box::new(self.deleted.iter().map(|d| &d.doc))
-        } else {
-            Box::new(self.docs.iter())
-        };
-        docs.filter(move |d| {
-            q.is_empty()
-                || d.title.to_lowercase().contains(&q)
-                || (d.sheets.len() > 1
-                    && d.sheets.iter().any(|s| s.name.to_lowercase().contains(&q)))
-                || (d.sheets.iter())
-                    .flat_map(|s| s.grid.cells().values())
-                    .any(|c| c.input.to_lowercase().contains(&q))
-        })
     }
 }

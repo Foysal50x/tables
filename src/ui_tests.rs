@@ -1388,6 +1388,41 @@ mod sheets {
     }
 
     #[test]
+    fn a_search_finds_results_on_any_sheet_and_goes_to_them() {
+        let mut w = Window::three();
+        w.show_tab("Sheet 2");
+        w.click_cell("C12");
+        w.keys("=1234*5\n");
+        w.click_cell("C12");
+        w.run("currency");
+        w.show_tab("Sheet 1");
+        w.run("new");
+        w.click("search");
+        w.keys("6,170.00");
+        let of = |w: &Window| {
+            let found: Vec<_> = w.rt.state.listed().collect();
+            let [doc] = &found[..] else {
+                panic!("{} tables", found.len())
+            };
+            w.rt.state.hits_in(doc, 9).0
+        };
+        let hits = of(&w);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            (hits[0].pos.to_string().as_str(), hits[0].text.as_str()),
+            ("C12", "$6,170.00")
+        );
+        w.keys("\n");
+        assert_eq!(
+            (w.on_show().as_str(), w.selected().as_str()),
+            ("Sheet 2", "C12")
+        );
+        // What it shows is looked at again once it changes.
+        w.keys("=1234*6\n");
+        assert_eq!(w.rt.state.listed().count(), 0);
+    }
+
+    #[test]
     fn the_list_previews_the_first_sheet_whichever_is_shown() {
         let mut w = Window::three();
         let key = format!("table-{}", w.rt.state.doc().id);
