@@ -1690,9 +1690,14 @@ mod sheets {
             assert_eq!(added["range"], "A3:B4");
             let read = ask("read_table", json!({"range": "A3:B4"})).unwrap();
             assert_eq!(read["rows"], json!([["008", "$7.00"], ["009", "€2.00"]]));
+            // A short row makes no cells past its end, however many a longer one has.
+            ask("append_rows", json!({"rows": [[], ["010", 1]]})).unwrap();
+            let read = json!({"range": "A5:B6", "styles": true});
+            let styles = ask("read_table", read).unwrap()["styles"].clone();
+            assert!(styles["A5"].is_null() && !styles["A6"].is_null());
             // Nothing is put below a total, where it would be left out.
-            ask("append_rows", json!({"rows": [[null, "=SUM(B2:B4)"]]})).unwrap();
-            assert!(ask("append_rows", json!({"rows": [["010", 1]]})).is_err());
+            ask("append_rows", json!({"rows": [[null, "=SUM(B2:B6)"]]})).unwrap();
+            assert!(ask("append_rows", json!({"rows": [["011", 1]]})).is_err());
             assert!(ask("append_rows", json!({"rows": [[]]})).is_err());
             let beside = json!({"rows": [["y"]], "column": "D"});
             assert_eq!(ask("append_rows", beside).unwrap()["range"], "D4");

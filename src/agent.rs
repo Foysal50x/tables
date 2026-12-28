@@ -902,16 +902,16 @@ fn append(app: &mut App, a: Append, tx: &mut Tx) -> Reply {
     let (id, on) = ids(app, i, k);
     app.edit_at(i, on, tx, |doc| {
         let mut grid = std::mem::take(&mut doc.sheets[k].grid);
-        for p in wrote.iter() {
-            let style = looks[(p.col - first) as usize];
-            if style != Style::default() {
-                grid.put(
-                    p,
-                    Cell {
+        // Only as many as were sent: the block is as wide as the longest row.
+        for (row, sent) in (start.row..).zip(&a.rows) {
+            for (col, style) in (first..).zip(looks.iter().take(sent.len())) {
+                if *style != Style::default() {
+                    let cell = Cell {
                         input: "".into(),
-                        style,
-                    },
-                );
+                        style: *style,
+                    };
+                    grid.put(Pos::new(col, row), cell);
+                }
             }
         }
         enter(&mut grid, start, &a.rows, &doc.names());
