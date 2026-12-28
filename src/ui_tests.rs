@@ -2999,3 +2999,52 @@ mod cleaning {
         assert_eq!((w.input("A1"), w.input("A2")), ("Tea", "new"));
     }
 }
+
+mod summarizing {
+    use super::*;
+
+    fn bank() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Shop\tKind\tPaid\nA\tFood\t$5\nB\tFun\t$7\nC\tfood\t$2");
+        w.frames(2);
+        w.run("header");
+        w.click_cell("C2");
+        w.run("summarize");
+        w
+    }
+
+    #[test]
+    fn a_sheet_of_formulas_is_added_and_follows_the_rows() {
+        let mut w = bank();
+        // The first column of names is a guess, and another can be chosen.
+        importing::choose(&mut w, "sum-category", "1");
+        assert!(w.rt.find("sum-sample-2").is_some());
+        assert_eq!(w.rt.state.doc().sheets.len(), 1);
+        w.click("sum-go");
+        assert!(w.rt.state.summarizing.is_none());
+        assert_eq!(w.rt.state.doc().sheet().name, "By Kind");
+        assert_eq!(w.input("B2"), "=SUMIF('Sheet 1'!B:B,A2,'Sheet 1'!C:C)");
+        let shown = ["A2", "B2", "A3", "B3", "B4"].map(|n| w.shown(n));
+        assert_eq!(shown, ["Food", "$7.00", "Fun", "$7.00", "$14.00"]);
+        w.run("sheet-previous");
+        w.click_cell("C2");
+        w.keys("$10\n");
+        w.run("sheet-next");
+        assert_eq!(w.shown("B2"), "$12.00");
+        // Adding the sheet is one step.
+        w.cmd('z');
+        w.cmd('z');
+        assert_eq!(w.rt.state.doc().sheets.len(), 1);
+    }
+
+    #[test]
+    fn a_table_that_changed_meanwhile_is_looked_at_again() {
+        let mut w = bank();
+        w.rt.update(|app, tx| app.change(tx, |s| s.enter(Pos::new(2, 1), "$9")));
+        w.frames(2);
+        w.click("sum-go");
+        assert_eq!(w.rt.state.doc().sheets.len(), 1);
+        w.click("sum-go");
+        assert_eq!(w.rt.state.doc().sheets.len(), 2);
+    }
+}

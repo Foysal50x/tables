@@ -19,6 +19,7 @@ use crate::highlight;
 use crate::import;
 use crate::sheets;
 use crate::store::{self, Doc};
+use crate::summarize;
 use crate::swipe;
 use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
@@ -94,6 +95,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     import::dialog(app, &t, &kit, hair, &mut layer);
     highlight::dialog(app, &t, &kit, &mut layer);
     clean::dialog(app, &t, &kit, &mut layer);
+    summarize::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();

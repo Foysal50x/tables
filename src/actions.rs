@@ -141,7 +141,10 @@ impl App {
     }
 
     fn has_dialog(&self) -> bool {
-        self.importing.is_some() || self.highlighting.is_some() || self.cleaning.is_some()
+        self.importing.is_some()
+            || self.highlighting.is_some()
+            || self.cleaning.is_some()
+            || self.summarizing.is_some()
     }
 
     /// Runs a named command. Menus, keys and the toolbar all come here.
@@ -292,6 +295,7 @@ impl App {
             "versions" => self.open_versions(tx),
             "highlight" => self.open_highlight(),
             "clean" => self.open_clean(),
+            "summarize" => self.open_summarize(),
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
@@ -817,6 +821,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("find", "Find and Replace…"))
         .item(PopupItem::new("highlight", "Highlight Cells…"))
         .item(PopupItem::new("clean", "Clean Up…"))
+        .item(PopupItem::new("summarize", "Summarize…"))
         .separator();
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))

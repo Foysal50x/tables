@@ -12,6 +12,7 @@ pub mod parse;
 pub mod paste;
 pub mod refs;
 pub mod sheet;
+pub mod summarize;
 pub mod tailwind;
 pub mod value;
 

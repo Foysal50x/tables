@@ -21,6 +21,7 @@ mod region;
 mod samples;
 mod sheets;
 mod store;
+mod summarize;
 mod swipe;
 #[cfg(not(target_arch = "wasm32"))]
 mod sync;
@@ -128,6 +129,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
         item!("Table", "Clean Up…", "clean"),
+        item!("Table", "Summarize…", "summarize"),
         MenuItem::separator().menu("Table"),
         item!("Table", "Rename Sheet", "sheet-rename"),
         item!("Table", "Duplicate Sheet", "sheet-duplicate"),
