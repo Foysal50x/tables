@@ -19,6 +19,7 @@ use crate::highlight::Highlighting;
 use crate::import::Import;
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
+use crate::summarize::Summarizing;
 use crate::swipe::Swipe;
 use crate::versions::Viewing;
 
@@ -101,6 +102,8 @@ pub struct App {
     pub rule_text: TextEdit,
     /// A look at what cleaning up would change.
     pub cleaning: Option<Cleaning>,
+    /// A summary being set up.
+    pub summarizing: Option<Summarizing>,
     /// What the rules of the sheet on screen fill.
     pub marks: Marks,
     /// An earlier version of the open table, on screen in its place.
@@ -200,6 +203,7 @@ impl App {
             importing: None,
             highlighting: None,
             cleaning: None,
+            summarizing: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
             viewing: None,
@@ -280,6 +284,7 @@ impl App {
         self.popover = None;
         self.highlighting = None;
         self.cleaning = None;
+        self.summarizing = None;
         self.hold = None;
         self.tab_from = None;
         self.naming = None;
