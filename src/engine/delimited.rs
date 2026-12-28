@@ -24,6 +24,12 @@ pub fn write(rows: impl IntoIterator<Item = Vec<String>>, sep: char) -> String {
 
 /// Reads quoted fields, any line ending, and one trailing newline.
 pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
+    read_checked(text, sep).0
+}
+
+/// [`read`], with the row where a quote starts that nothing ends. The rest of the text is in its
+/// cell.
+pub fn read_checked(text: &str, sep: char) -> (Vec<Vec<String>>, Option<usize>) {
     let mut rows = vec![vec![String::new()]];
     let mut chars = text
         .strip_prefix('\u{feff}')
@@ -31,7 +37,9 @@ pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
         .chars()
         .peekable();
     let mut quoted = false;
+    let mut opened = 0;
     while let Some(c) = chars.next() {
+        let at = rows.len() - 1;
         let row = rows.last_mut().expect("starts with a row");
         let cell = row.last_mut().expect("rows start with a cell");
         match c {
@@ -40,7 +48,10 @@ pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
                 cell.push('"');
             }
             '"' if quoted => quoted = false,
-            '"' if cell.is_empty() => quoted = true,
+            '"' if cell.is_empty() => {
+                quoted = true;
+                opened = at;
+            }
             c if quoted => cell.push(c),
             '\r' | '\n' => {
                 if c == '\r' && chars.peek() == Some(&'\n') {
@@ -54,5 +65,5 @@ pub fn read(text: &str, sep: char) -> Vec<Vec<String>> {
             c => cell.push(c),
         }
     }
-    rows
+    (rows, quoted.then_some(opened))
 }

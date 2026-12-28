@@ -68,6 +68,9 @@ impl App {
 
     /// Keys no text field took.
     pub fn key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.importing.is_some() {
+            return false;
+        }
         self.swipe.close();
         let (shift, cmd) = (ev.mods.shift, ev.mods.cmd);
         if let Key::Command(c) = &ev.key {
@@ -131,6 +134,10 @@ impl App {
 
     /// Runs a named command. Menus, keys and the toolbar all come here.
     pub fn command(&mut self, id: &str, tx: &mut Tx) -> bool {
+        // The menu bar still works while a file waits to be imported.
+        if self.importing.is_some() {
+            return false;
+        }
         self.popover = None;
         // These leave a cell being edited as it is.
         match id {
@@ -239,7 +246,6 @@ impl App {
             "fill-down" => self.fill_edge(true, tx),
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
-            #[cfg(not(target_arch = "wasm32"))]
             "import" | "import-sheet" => self.import(id == "import-sheet", tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
@@ -430,6 +436,9 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
+        if self.importing.is_some() {
+            return;
+        }
         self.commit(tx);
         let at = self.sel().rect();
         // Line endings may come back changed from the system clipboard.
@@ -527,45 +536,6 @@ impl App {
                 .collect()
         };
         delimited::write((0..rows).map(row), ',')
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn import(&mut self, as_sheet: bool, tx: &mut Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Import CSV".into(),
-            filters: vec![(
-                "Tables".into(),
-                vec!["csv".into(), "tsv".into(), "txt".into()],
-            )],
-            ..Default::default()
-        };
-        tx.open_file(options, move |s: &mut Self, picked, tx| {
-            let Ok(Some(path)) = picked else { return };
-            let Ok(text) = std::fs::read(&path) else {
-                return;
-            };
-            let text = String::from_utf8_lossy(&text);
-            let sep = if path.extension().is_some_and(|e| e == "csv") {
-                ','
-            } else {
-                '\t'
-            };
-            let mut sheet = crate::engine::Sheet::default();
-            for (r, row) in delimited::read(&text, sep).iter().enumerate() {
-                for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
-                    sheet.enter_typed(Pos::new(c as u32, r as u32), input, s.dates);
-                }
-            }
-            sheet.header = true;
-            let title = path
-                .file_stem()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            if as_sheet {
-                s.new_sheet(&title, sheet, tx);
-            } else {
-                s.new_doc(&title, vec![NamedSheet::first(sheet)], tx);
-            }
-        });
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -708,11 +678,11 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .separator()
         .item(PopupItem::new("find", "Find and Replace…"))
         .separator();
-    #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
-        .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"))
-        .item(PopupItem::new("export", "Export CSV…"));
+        .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"));
+    #[cfg(not(target_arch = "wasm32"))]
+    let m = m.item(PopupItem::new("export", "Export CSV…"));
     let copy = if app.doc().sheets.len() > 1 {
         "Copy Sheet as CSV"
     } else {

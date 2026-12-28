@@ -13,6 +13,7 @@ use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, date};
 use crate::find::Finder;
 use crate::grid::{self, Band};
+use crate::import::Import;
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::swipe::Swipe;
@@ -75,6 +76,11 @@ pub struct App {
     pub tab_drag: TabDragState,
     pub search: TextEdit,
     pub finder: Finder,
+    /// A file to import, or why it can't be.
+    pub importing: Option<Import>,
+    /// For what the browser answers later.
+    #[cfg(target_arch = "wasm32")]
+    pub handle: Option<rune::AppHandle<Self>>,
     /// How dates typed here are read.
     pub dates: Order,
     pub sidebar: bool,
@@ -164,6 +170,9 @@ impl App {
             tab_drag: TabDragState::default(),
             search: TextEdit::new(""),
             finder: Finder::default(),
+            importing: None,
+            #[cfg(target_arch = "wasm32")]
+            handle: None,
             dates: Order::default(),
             sidebar: true,
             popover: None,

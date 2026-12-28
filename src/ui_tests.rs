@@ -1752,6 +1752,20 @@ fn measure() {
     time("open the app on its samples", &mut || {
         std::hint::black_box(App::with(Prefs::memory()));
     });
+    let mut csv = String::from("Id,Name,Due,Paid\n");
+    for r in 0..100_000 - 1 {
+        csv += &format!(
+            "{r:06},Name {r},{}/4/2026,\"1,{:03}.50\"\n",
+            r % 28 + 1,
+            r % 1000
+        );
+    }
+    let order = crate::engine::date::Order::Month;
+    let plan = || crate::engine::import::Plan::new(csv.as_bytes(), order).unwrap();
+    println!("CSV of 100,000 rows, {} bytes", csv.len());
+    time("read and look", &mut || drop(plan()));
+    let plan = plan();
+    time("make the sheet", &mut || drop(plan.sheet(usize::MAX)));
 }
 
 mod find {
@@ -2026,5 +2040,141 @@ mod regions {
                 .unwrap_err()
                 .contains("number format")
         );
+    }
+}
+
+mod importing {
+    use super::*;
+
+    fn picked(w: &mut Window, command: &'static str, name: &str, bytes: &[u8]) {
+        w.rt.update(|app, tx| {
+            app.command(command, tx);
+        });
+        w.frames(2);
+        let file = rune::FileHandle::from_bytes(name, bytes.to_vec());
+        w.rt.resolve_file_dialog_handle(Some(file)).unwrap();
+        w.frames(3);
+    }
+
+    fn choose(w: &mut Window, button: &str, item: &str) {
+        w.click(button);
+        if rune::popup_menu_supported() {
+            w.rt.resolve_popup(Some(item)).unwrap();
+        } else {
+            w.click(&format!("menu-item-{item}"));
+        }
+        w.frames(2);
+    }
+
+    #[test]
+    fn a_file_is_shown_before_it_becomes_a_table() {
+        let mut w = Window::blank();
+        let tables = w.rt.state.docs.len();
+        picked(
+            &mut w,
+            "import",
+            "bank.export.csv",
+            b"Id,Due\n007,5/4/2026\n",
+        );
+        assert_eq!(w.rt.state.docs.len(), tables);
+        assert!(w.rt.find("import-note-0").is_some());
+        choose(&mut w, "import-kind-1", "4");
+        assert!(w.rt.find("import-note-0").is_none());
+        w.click("import-go");
+        w.frames(3);
+        assert!(w.rt.state.importing.is_none());
+        assert_eq!(w.rt.state.docs.len(), tables + 1);
+        assert_eq!(w.rt.state.doc().title, "bank.export");
+        assert_eq!(
+            (w.shown("A2"), w.shown("B2")),
+            ("007".into(), "Apr 5, 2026".into())
+        );
+        assert!(w.rt.state.sheet().header);
+    }
+
+    #[test]
+    fn a_file_becomes_a_sheet_of_the_open_table_and_undoes() {
+        let mut w = Window::blank();
+        w.keys("mine\n");
+        picked(&mut w, "import-sheet", "Costs.csv", b"a;b\n1;2\n");
+        // A choice made for one way of splitting doesn't outlive it.
+        choose(&mut w, "import-separator", ",");
+        choose(&mut w, "import-separator", ";");
+        w.click("import-header");
+        w.click("import-go");
+        w.frames(3);
+        let doc = w.rt.state.doc();
+        assert_eq!((doc.sheets.len(), doc.sheet().name.as_str()), (2, "Costs"));
+        assert!(!doc.sheet().grid.header);
+        assert_eq!(w.shown("B2"), "2");
+        w.cmd('z');
+        assert_eq!(w.rt.state.doc().sheets.len(), 1);
+        assert_eq!(w.input("A1"), "mine");
+    }
+
+    #[test]
+    fn nothing_changes_until_import_is_pressed() {
+        let mut w = Window::blank();
+        w.keys("mine\n");
+        let tables = w.rt.state.docs.len();
+        picked(&mut w, "import", "x.csv", b"a,b\n1,2\n");
+        // Neither keys, nor the menu bar, nor a paste reach the table behind.
+        w.keys("typed");
+        w.cmd('z');
+        w.rt.paste("pasted");
+        w.rt.update(|app, tx| {
+            app.command("clear", tx);
+            app.command("new", tx);
+        });
+        w.press(Key::Escape, Mods::NONE);
+        w.frames(2);
+        assert!(w.rt.state.importing.is_none());
+        assert_eq!(w.rt.state.docs.len(), tables);
+        assert_eq!((w.input("A1"), w.input("A2")), ("mine", ""));
+        // And then they do.
+        w.keys("typed\n");
+        assert_eq!(w.input("A2"), "typed");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_says_so() {
+        let mut w = Window::blank();
+        let tables = w.rt.state.docs.len();
+        picked(&mut w, "import", "Budget.xlsx", b"PK\x03\x04");
+        assert!(w.rt.find("import-error").is_some());
+        w.click("import-go");
+        assert!(w.rt.state.importing.is_none());
+        assert_eq!(w.rt.state.docs.len(), tables);
+    }
+
+    #[test]
+    fn a_sheet_goes_to_the_table_it_was_meant_for() {
+        let mut w = Window::blank();
+        let id = w.rt.state.doc().id.clone();
+        picked(&mut w, "import-sheet", "x.csv", b"a,b\n1,2\n");
+        w.rt.update(|app, tx| app.select_doc("budget", tx));
+        w.click("import-go");
+        assert_eq!(w.rt.state.doc().id, id);
+        assert_eq!(w.rt.state.doc().sheets.len(), 2);
+    }
+
+    #[test]
+    fn return_imports_when_there_is_nothing_to_correct() {
+        let mut w = Window::blank();
+        // From the disk, as the Mac's file dialog gives it.
+        let path = std::env::temp_dir().join(format!("tables-import-{}.csv", std::process::id()));
+        std::fs::write(&path, "a,b\n1,2\n").unwrap();
+        w.rt.update(|app, tx| {
+            app.command("import", tx);
+        });
+        w.frames(2);
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.frames(3);
+        std::fs::remove_file(&path).unwrap();
+        assert!(w.rt.state.importing.is_some());
+        w.keys("\n");
+        w.frames(2);
+        assert!(w.rt.state.importing.is_none());
+        assert_eq!(w.shown("B2"), "2");
     }
 }

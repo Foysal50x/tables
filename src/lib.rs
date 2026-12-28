@@ -12,6 +12,7 @@ mod edit;
 mod engine;
 mod find;
 mod grid;
+mod import;
 #[cfg(unix)]
 mod mcp;
 mod region;
@@ -153,6 +154,14 @@ pub fn start() {
                     update::start(handle.clone());
                 }
             }
+        })
+    };
+    #[cfg(target_arch = "wasm32")]
+    let app = {
+        let handle = app.handle();
+        app.on_ready(move |_| {
+            let own = handle.clone();
+            handle.update(move |app, _| app.handle = Some(own));
         })
     };
     #[cfg(unix)]

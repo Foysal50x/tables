@@ -143,7 +143,7 @@ impl App {
 
     /// Whether the open table may be saved in the form that holds several sheets. Asks once when
     /// a folder shares it with computers whose Tables may be older.
-    fn may_have_sheets(&mut self) -> bool {
+    pub fn may_have_sheets(&mut self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.link.dir.is_some()
             && self.doc().is_plain()
