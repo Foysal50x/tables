@@ -40,7 +40,7 @@ From reading the source, not from a VoiceOver session:
 - Cells are labelled with what they show but not with their position, and empty cells have no label.
 - The grid, sidebar and most commands work from the keyboard.
 
-A VoiceOver pass on a real Mac is still to do, before the tab strip in Phase 1.
+A VoiceOver pass on a real Mac is still to do. The sheet tabs added in Phase 1 use the `tablist` and `tab` roles, checked in the browser build only.
 
 ## Licensing
 
