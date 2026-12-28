@@ -17,6 +17,7 @@ use crate::find;
 use crate::grid;
 use crate::highlight;
 use crate::import;
+use crate::search;
 use crate::sheets;
 use crate::store::{self, Doc};
 use crate::summarize;
@@ -257,7 +258,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
         .child(icon_button(t, "new", "New Table", &icons::COMPOSE, false).on_press(command("new")));
 
     let query = &app.search.text;
-    let mut search = row()
+    let mut field = row()
         .mx(12.0)
         .mb(8.0)
         .h(30.0)
@@ -280,15 +281,10 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                 .grow(1.0)
                 .h_full()
                 .on_edit(|s: &mut App| &mut s.search)
-                .on_submit(|s: &mut App, tx| {
-                    let first = s.listed().next().map(|d| d.id.clone());
-                    if let Some(id) = first {
-                        s.select_doc(&id, tx);
-                    }
-                }),
+                .on_submit(App::open_first),
         );
     if !query.is_empty() {
-        search = search.child(
+        field = field.child(
             el().key("clear-search")
                 .role("button")
                 .label("Clear search")
@@ -311,7 +307,10 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
             .collect()
     } else {
         (app.listed())
-            .map(|d| entry(app, t, d, d.id == *open, today))
+            .flat_map(|d| {
+                let entry = entry(app, t, d, d.id == *open, today);
+                std::iter::once(entry).chain(search::hits(app, t, d))
+            })
             .collect()
     };
     let mut list = col()
@@ -394,7 +393,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                 .min_w(0.0)
                 .h_full()
                 .child(top)
-                .child(search)
+                .child(field)
                 .children(app.showing_deleted.then(|| deleted_head(t)))
                 .child(list.scroll_bar(kit))
                 .child(footer),

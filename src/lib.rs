@@ -21,6 +21,7 @@ mod mcp;
 mod print;
 mod region;
 mod samples;
+mod search;
 mod sheets;
 mod store;
 mod summarize;
