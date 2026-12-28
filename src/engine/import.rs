@@ -12,7 +12,7 @@ use super::value::{self, Format, Value, grouped};
 /// The largest file read, in bytes.
 pub const BYTE_LIMIT: u64 = 50 << 20;
 /// The most cells a file may fill, counting the empty ones before a row's last value.
-const CELL_LIMIT: usize = 5_000_000;
+pub const CELL_LIMIT: usize = 5_000_000;
 /// How much of a file tells what separates its values.
 const HEAD: usize = 64 << 10;
 /// In the order preferred when several fit. Values such as `1,5` put commas in files that

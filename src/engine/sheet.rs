@@ -215,7 +215,7 @@ impl Default for Cell {
 }
 
 impl Cell {
-    fn is_blank(&self) -> bool {
+    pub fn is_blank(&self) -> bool {
         self.input.is_empty() && self.style == Style::default()
     }
 

@@ -325,6 +325,8 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, hair: f32, layer: &mut Vec<El>) {
             .close_button(false)
             .fit()
             .body_padded(true)
+            // A short window has no room for the whole preview above the buttons.
+            .body_scrollable(true)
             .on_close(close)
     };
     match &import.state {
@@ -700,7 +702,7 @@ fn notes(ready: &Ready, sheet: Option<&Sheet>) -> Vec<String> {
     };
     if let (Some(a), Some(sheet)) = (&ready.append, sheet) {
         notes.extend(a.trouble(sheet));
-        if a.rows.is_empty() {
+        if a.rows.is_empty() && a.trouble(sheet).is_none() {
             notes.push(if a.known > 0 {
                 "Every row is already in the sheet.".into()
             } else {

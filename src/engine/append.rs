@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::date::Order;
-use super::import::{Kind, Plan};
+use super::import::{CELL_LIMIT, Kind, Plan};
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::sheet::{Calc, Cell, Results, Sheet, Style};
 use super::value::{Format, Value, grouped};
@@ -66,6 +66,9 @@ pub struct Append {
     pub known: usize,
     /// The sheet's last row looks like a total.
     pub is_total: bool,
+    /// More cells would be compared or filled than there is room for. A small file with a few
+    /// values far apart can ask for that.
+    is_too_big: bool,
     /// Where the first new row goes.
     start: u32,
     /// The file's cells, by its own rows and columns.
@@ -83,6 +86,7 @@ impl Append {
             rows: Vec::new(),
             known: 0,
             is_total: false,
+            is_too_big: false,
             start: 0,
             cells: Sheet::default(),
         };
@@ -262,6 +266,14 @@ impl Append {
                 _ => None,
             })
             .collect();
+        self.rows.clear();
+        self.known = 0;
+        let below = last.map_or(0, |r| r as usize + 1);
+        self.is_too_big = plan.count().saturating_mul(used.len()) > CELL_LIMIT
+            || (self.skip && below.saturating_mul(old.len()) > CELL_LIMIT);
+        if self.is_too_big {
+            return;
+        }
         // Counted, so that two coffees on one day are two when the sheet has only one of them.
         let mut there: HashMap<Vec<Same>, usize> = HashMap::new();
         if let Some(last) = last.filter(|_| self.skip && !old.is_empty()) {
@@ -272,8 +284,6 @@ impl Append {
                 *there.entry(row).or_default() += 1;
             }
         }
-        self.rows.clear();
-        self.known = 0;
         let first = usize::from(plan.header);
         for r in first..first + plan.count() {
             let is = |c: u32| Same::of(own.value(Pos::new(c, r as u32)));
@@ -341,6 +351,12 @@ impl Append {
 
     /// Why the rows can't be added.
     pub fn trouble(&self, sheet: &Sheet) -> Option<String> {
+        if self.is_too_big {
+            let most = grouped(CELL_LIMIT as f64, 0);
+            return Some(format!(
+                "That is more than {most} cells. Leave out columns, or split the file."
+            ));
+        }
         let new = self.into.iter().filter(|i| **i == Goes::New).count() as u32;
         let wide = (self.into.iter()).any(|i| matches!(i, Goes::Column(c) if *c >= MAX_COLS))
             || (new > 0 && self.next_col(sheet) + new > MAX_COLS);
@@ -388,8 +404,10 @@ impl Append {
             };
             cols = Some(cols.map_or((to, to), |(a, b)| (a.min(to), b.max(to))));
             for (k, r) in self.rows.iter().enumerate() {
-                let p = Pos::new(to, self.start + k as u32);
-                put.push((p, self.cell(sheet, c, *r)));
+                let cell = self.cell(sheet, c, *r);
+                if !cell.is_blank() {
+                    put.push((Pos::new(to, self.start + k as u32), cell));
+                }
             }
         }
         if self.is_empty {
@@ -577,6 +595,18 @@ mod tests {
         let (plan, a) = start(&s, "Due,Paid\n7/6/2026,5\n");
         assert!(plan.columns[0].is_unsure);
         assert_eq!((a.rows.len(), a.known), (1, 0));
+    }
+
+    #[test]
+    fn a_few_values_far_apart_are_not_a_great_many_cells() {
+        // One value in the last column of the first row, and one in the last of many rows.
+        let wide = format!("{}x\n{}y\n", ",".repeat(701), "\n".repeat(7_999));
+        let mut s = sheet("a|b");
+        let (plan, a) = start(&s, &wide);
+        assert!(a.trouble(&s).unwrap().contains("cells"));
+        assert!(a.rows.is_empty());
+        assert!(a.add(&plan, &mut s).is_none());
+        assert_eq!(s.cells().len(), 2);
     }
 
     #[test]
