@@ -2620,7 +2620,39 @@ mod highlighting {
     }
 
     #[test]
-    fn duplicated_sheets_and_earlier_versions_keep_their_rules() {
+    fn an_earlier_version_shows_and_restores_its_rules() {
+        let mut w = Window::blank();
+        // Both in the first save, which the next one keeps as a version.
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                for (row, input) in ["Spent", "5", "12", "30"].into_iter().enumerate() {
+                    s.enter(Pos::new(0, row as u32), input);
+                }
+                let saved = Saved::parse(include_str!("../fixtures/v3/trip.table")).unwrap();
+                s.set_rules(saved.sheets()[0].grid.rules().to_vec());
+            });
+        });
+        w.frames(60);
+        assert_eq!(filled(&w), "A3 A4");
+        w.run("highlight");
+        w.click("rule-remove-0");
+        w.click("rule-close");
+        w.frames(60);
+        assert_eq!(filled(&w), "");
+        importing::choose(&mut w, "more", "versions");
+        assert!(w.rt.state.viewing.is_some());
+        assert_eq!(filled(&w), "A3 A4");
+        // Its rules can only be looked at.
+        w.run("highlight");
+        assert!(w.rt.state.highlighting.is_none());
+        w.rt.update(|app, tx| app.restore_version(tx));
+        w.frames(2);
+        assert!(w.rt.state.viewing.is_none());
+        assert_eq!(filled(&w), "A3 A4");
+    }
+
+    #[test]
+    fn a_duplicated_sheet_keeps_its_rules_and_a_new_one_has_none() {
         let mut w = budget();
         w.frames(60);
         w.run("highlight");
