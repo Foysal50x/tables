@@ -995,7 +995,7 @@ mod sheets {
             self.frames(40);
         }
 
-        fn run(&mut self, command: &str) {
+        pub fn run(&mut self, command: &str) {
             self.rt.update(|app, tx| {
                 app.command(command, tx);
             });
@@ -1884,5 +1884,94 @@ mod find {
         w.keys("x");
         assert_eq!(w.rt.state.finder.query.text, "x");
         assert_eq!(w.input("A1"), "half");
+    }
+}
+
+mod regions {
+    use super::*;
+    use crate::engine::date::Order;
+
+    fn day_first() -> Window {
+        let mut w = Window::blank();
+        w.rt.state.dates = Order::Day;
+        w
+    }
+
+    #[test]
+    fn a_currency_is_chosen_from_the_menu() {
+        let mut w = Window::blank();
+        w.keys("$5\n12\n");
+        w.drag(w.at("A1"), w.at("A2"));
+        w.run("currency:BDT");
+        assert_eq!(
+            (w.shown("A1"), w.shown("A2")),
+            ("৳5.00".into(), "৳12.00".into())
+        );
+        assert_eq!(w.input("A1"), "৳5");
+        w.cmd('z');
+        assert_eq!((w.input("A1"), w.shown("A2")), ("$5", "12".into()));
+    }
+
+    #[test]
+    fn dates_typed_and_pasted_follow_the_region() {
+        let mut w = day_first();
+        w.keys("5/4/2026\n");
+        assert_eq!(w.shown("A1"), "Apr 5, 2026");
+        w.rt.paste("6/4/2026\t25/12/2026\n");
+        w.frames(2);
+        assert_eq!(
+            (w.shown("A2"), w.shown("B2")),
+            ("Apr 6, 2026".into(), "Dec 25, 2026".into())
+        );
+    }
+
+    #[test]
+    fn a_date_saved_month_first_is_not_turned_round_by_editing_it() {
+        let mut w = Window::blank();
+        w.keys("5/4/2026\n");
+        w.rt.state.dates = Order::Day;
+        w.click_cell("A1");
+        w.press(Key::Function(2), Mods::NONE);
+        assert_eq!(w.rt.state.input.text, "2026-05-04");
+        let revision = w.rt.state.doc().revision;
+        w.keys("\n");
+        assert_eq!(
+            (w.input("A1"), w.shown("A1")),
+            ("5/4/2026", "May 4, 2026".into())
+        );
+        assert_eq!(w.rt.state.doc().revision, revision);
+    }
+
+    #[test]
+    fn replacing_part_of_a_saved_date_keeps_its_order() {
+        let mut w = Window::blank();
+        w.keys("5/4/2026\n");
+        w.rt.state.dates = Order::Day;
+        w.cmd('f');
+        w.keys("2026");
+        w.click("find-with");
+        w.keys("2027");
+        w.click("replace-all");
+        assert_eq!(w.shown("A1"), "May 4, 2027");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agents_write_dates_the_same_way_everywhere() {
+        use serde_json::json;
+        let mut w = day_first();
+        let id = w.rt.state.doc().id.clone();
+        let args = json!({"table": id, "start": "A1", "rows": [["5/4/2026", "5"]]});
+        w.agent("write_cells", args).unwrap();
+        assert_eq!(w.shown("A1"), "May 4, 2026");
+        let euros = json!({"table": id, "range": "B1", "format": "Currency EUR"});
+        w.agent("format_cells", euros).unwrap();
+        assert_eq!(w.shown("B1"), "€5.00");
+        let odd = json!({"table": id, "range": "B1", "format": "Euros"});
+        assert!(
+            w.agent("format_cells", odd)
+                .unwrap_err()
+                .contains("number format")
+        );
     }
 }

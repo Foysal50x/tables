@@ -706,3 +706,138 @@ mod several_sheets {
         assert_eq!(carry("=To!A1+Else!A1"), "=A1+Else!A1");
     }
 }
+
+mod currencies {
+    use super::*;
+    use crate::engine::date::Order;
+    use crate::engine::value::{Money, parse_literal};
+
+    fn cell(s: &Sheet, p: &str) -> String {
+        calc(s).display(s, pos(p))
+    }
+
+    fn money(code: &str) -> Format {
+        Format::Currency(Money::from_code(code).unwrap())
+    }
+
+    #[test]
+    fn typed_amounts_keep_their_currency() {
+        for (typed, n, code, shown) in [
+            ("$5", 5.0, "USD", "$5.00"),
+            ("€1,200", 1200.0, "EUR", "€1,200.00"),
+            ("-£3.5", -3.5, "GBP", "-£3.50"),
+            ("£-3.5", -3.5, "GBP", "-£3.50"),
+            ("৳ 1,000", 1000.0, "BDT", "৳1,000.00"),
+            ("99 ₹", 99.0, "INR", "₹99.00"),
+            ("¥1200", 1200.0, "JPY", "¥1,200"),
+        ] {
+            assert_eq!(
+                parse_literal(typed),
+                (Value::Num(n), money(code)),
+                "{typed}"
+            );
+            let s = sheet(&[("A1", typed)]);
+            assert_eq!(cell(&s, "A1"), shown);
+        }
+        for text in ["€", "€€5", "€5%", "€5€", "5$", "$5€", "€five", "'€5"] {
+            assert!(matches!(parse_literal(text).0, Value::Text(_)), "{text}");
+        }
+    }
+
+    #[test]
+    fn results_keep_a_currency_only_when_it_is_the_only_one() {
+        let far: Vec<(String, &str)> = (1..=20)
+            .map(|r| (format!("D{r}"), if r == 20 { "$1" } else { "€1" }))
+            .collect();
+        let mut cells: Vec<(&str, &str)> = vec![
+            ("A1", "€10"),
+            ("A2", "€5"),
+            ("B1", "$2"),
+            ("C1", "3"),
+            ("F1", "=SUM(A1:A2)"),
+            ("F2", "=A1+B1"),
+            ("F3", "=SUM(A1:B1)"),
+            ("F4", "=A1*C1"),
+            ("F5", "=C1*A1"),
+            ("F6", "=A1/A2"),
+            ("F7", "=A1/B1"),
+            ("F8", "=IF(C1=3,A1,B1)"),
+            ("F9", "=SUM(D1:D20)"),
+            ("F10", "=PMT(0.01,12,A1)"),
+            ("F11", "=PMT(0.01,12,C1)"),
+            ("F12", "=SUMPRODUCT(A1:A2,A1:A2)"),
+            ("F13", "=SUM(D1:D19)"),
+        ];
+        cells.extend(far.iter().map(|(p, v)| (p.as_str(), *v)));
+        let s = sheet(&cells);
+        for (p, shown) in [
+            ("F1", "€15.00"),
+            ("F2", "12"),
+            ("F3", "12"),
+            ("F4", "€30.00"),
+            ("F5", "€30.00"),
+            ("F6", "2"),
+            ("F7", "5"),
+            ("F8", "10"),
+            ("F9", "20"),
+            ("F10", "-€0.89"),
+            ("F11", "-$0.27"),
+            ("F12", "€125.00"),
+            ("F13", "€19.00"),
+        ] {
+            assert_eq!(cell(&s, p), shown, "{p}");
+        }
+        let c = calc(&s);
+        assert_eq!(c.summary(rect("A1:B1")).format, Format::Auto);
+        assert_eq!(c.summary(rect("A1:A2")).format, money("EUR"));
+        assert_eq!(c.summary(rect("A1:C1")).sum, 15.0);
+    }
+
+    #[test]
+    fn a_symbol_follows_what_is_typed_and_what_is_chosen() {
+        let mut s = sheet(&[("A1", "$5"), ("A2", "=A1"), ("A3", "'$5")]);
+        s.restyle(rect("A1:A3"), |st| st.format = money("EUR"));
+        assert_eq!((s.input(pos("A1")), cell(&s, "A1")), ("€5", "€5.00".into()));
+        assert_eq!((s.input(pos("A2")), s.input(pos("A3"))), ("=A1", "'$5"));
+        s.enter(pos("A1"), "7");
+        assert_eq!(cell(&s, "A1"), "€7.00");
+        s.enter(pos("A1"), "£7");
+        assert_eq!(cell(&s, "A1"), "£7.00");
+        // An amount from before the app knew its currency.
+        s.restyle(rect("A1"), |st| st.format = Format::Auto);
+        assert_eq!(cell(&s, "A1"), "£7.00");
+    }
+
+    #[test]
+    fn formats_are_saved_by_name() {
+        for f in Format::all() {
+            let json = serde_json::to_string(&f).unwrap();
+            assert_eq!(serde_json::from_str::<Format>(&json).unwrap(), f);
+        }
+        let name = |f| serde_json::to_string(&f).unwrap();
+        assert_eq!(name(Format::Currency(Money::DOLLAR)), "\"Currency\"");
+        assert_eq!(name(money("BDT")), "\"Currency BDT\"");
+        for bad in ["\"Currency USD\"", "\"Currency XXX\"", "\"currency\"", "1"] {
+            assert!(serde_json::from_str::<Format>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn dates_typed_day_first_are_kept_year_first() {
+        let mut s = Sheet::default();
+        let at = pos("A1");
+        s.enter_typed(at, "5/4/2026", Order::Day);
+        assert_eq!(
+            (s.input(at), cell(&s, "A1")),
+            ("2026-04-05", "Apr 5, 2026".into())
+        );
+        s.enter_typed(at, "5/4/2026", Order::Month);
+        assert_eq!(
+            (s.input(at), cell(&s, "A1")),
+            ("5/4/2026", "May 4, 2026".into())
+        );
+        s.restyle(rect("A1"), |st| st.format = Format::Text);
+        s.enter_typed(at, "5/4/2026", Order::Day);
+        assert_eq!(s.input(at), "5/4/2026");
+    }
+}

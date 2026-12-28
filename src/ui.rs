@@ -10,6 +10,7 @@ use rune_kit::{Kit, Menu, MenuMetrics, ScrollBar};
 use crate::actions;
 use crate::app::{App, Popover, now_ms, now_serial};
 use crate::edit::Place;
+use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
 use crate::find;
 use crate::grid;
@@ -472,7 +473,7 @@ fn entry(app: &App, t: &Theme, d: &Doc, open: bool, today: f64) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text(when(d.modified, today))
+                    text(when(d.modified, today, app.dates))
                         .font(font(12.0, 400.0))
                         .color(t.text),
                 )
@@ -762,7 +763,7 @@ fn today() -> f64 {
 }
 
 /// The time today, then Yesterday, the weekday, and the date, as Notes dates its list.
-fn when(ms: i64, today: f64) -> String {
+fn when(ms: i64, today: f64, dates: Order) -> String {
     let day = local_serial(ms);
     match (today - day) as i64 {
         ..=0 => {
@@ -776,7 +777,13 @@ fn when(ms: i64, today: f64) -> String {
         }
         1 => "Yesterday".into(),
         2..=6 => date::pattern(day, "dddd").unwrap_or_default(),
-        _ => date::pattern(day, "m/d/yy").unwrap_or_default(),
+        _ => {
+            let short = match dates {
+                Order::Month => "m/d/yy",
+                Order::Day => "d/m/yy",
+            };
+            date::pattern(day, short).unwrap_or_default()
+        }
     }
 }
 
@@ -883,7 +890,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
     let format_name = match app.shown_format() {
         Format::Auto => "Automatic",
         Format::Number => "Number",
-        Format::Currency => "Currency",
+        Format::Currency(money) => money.name(),
         Format::Percent => "Percent",
         Format::Date => "Date",
         Format::Text => "Plain Text",
@@ -1029,7 +1036,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
         let shown = if app.editing.is_some() {
             app.input.text.clone()
         } else {
-            sheet.input(sel.active).to_string()
+            app.editable(sel.active)
         };
         text(shown)
             .key("bar")

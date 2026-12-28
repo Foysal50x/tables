@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace is done, regional formats are next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace and regional formats are done, safe CSV import is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -148,7 +148,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Feature | Problem today | Design |
 |---|---|---|
 | Find and replace (done) | The sidebar search finds tables, not cells, and nothing replaces text | Command-F opens a small bar with next, previous and replace; matches formulas or shown values; Replace All is one undo step |
-| Regional formats | Only `$` is currency, and `05/04/2026` always means May 4 | Currency symbol per cell (€, £, ৳, ₹, ¥ and more); date order from the Mac's region, changeable per import |
+| Regional formats (done; the choice per import comes with safe CSV import) | Only `$` is currency, and `05/04/2026` always means May 4 | Currency symbol per cell (€, £, ৳, ₹, ¥ and more); date order from the Mac's region, changeable per import |
 | Safe CSV import | `00123` shows as 123, long IDs round, and an unreadable file does nothing | A preview with a type for each column, IDs and phone numbers kept as text, and clear errors |
 | Append to a table | A monthly bank export has to be pasted by hand | Import into an existing table: match columns by heading, skip rows already there, preview first |
 | Version history | Undo ends when the app quits, and a synced overwrite cannot be rolled back later | Automatic local versions with a cap on space; look at one, then restore it or copy cells from it |

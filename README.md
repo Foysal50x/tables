@@ -3,7 +3,7 @@
 Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for Excel.
 
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
-- Currency, percent and date formats, text styles, and cell colors.
+- Currency (€, £, ৳, ₹, ¥ and more), percent and date formats, text styles, and cell colors.
 - Several sheets in one table, as tabs, with formulas that read across them: `=SUM(Income!B2:B9)`.
 - Find and replace, sorting, filling, and undo.
 - CSV import and export.
