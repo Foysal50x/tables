@@ -14,6 +14,7 @@ use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
 use crate::find;
 use crate::grid;
+use crate::import;
 use crate::sheets;
 use crate::store::{self, Doc};
 use crate::swipe;
@@ -83,6 +84,9 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
         });
     }
+    let mut layer = Vec::new();
+    import::dialog(app, &t, &kit, hair, &mut layer);
+    root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();
         Menu::from_popup_menu(

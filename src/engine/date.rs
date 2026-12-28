@@ -116,6 +116,28 @@ pub fn settled(s: &str, order: Order) -> Option<String> {
     valid(year, m, d).map(|_| format!("{year:04}-{m:02}-{d:02}"))
 }
 
+/// A date as text that [`parse`] reads as meant, with its days and months in `order` where they
+/// are numbers and the year is last. Unlike typing, one that only fits the other order isn't one.
+pub fn ordered(s: &str, order: Order) -> Option<String> {
+    let s = s.trim();
+    let sep = s.chars().find(|c| !c.is_ascii_digit())?;
+    let parts: Vec<&str> = s.split(sep).collect();
+    let is_numbers = matches!(sep, '/' | '.' | '-')
+        && parts.len() == 3
+        && (parts.iter())
+            .all(|p| matches!(p.len(), 1 | 2 | 4) && p.bytes().all(|b| b.is_ascii_digit()));
+    if !is_numbers {
+        return parse(s).map(|_| s.into());
+    }
+    let (y, m, d) = match (parts[0].len(), order) {
+        (4, _) => (parts[0], parts[1], parts[2]),
+        (_, Order::Day) => (parts[2], parts[1], parts[0]),
+        (_, Order::Month) => (parts[2], parts[0], parts[1]),
+    };
+    let (y, m, d) = (year(y)?, m.parse().ok()?, d.parse().ok()?);
+    valid(y, m, d).map(|_| format!("{y:04}-{m:02}-{d:02}"))
+}
+
 /// A year of four digits, or of two, from 1950 to 2049.
 fn year(y: &str) -> Option<i64> {
     let n = y.parse::<i64>().ok()?;
