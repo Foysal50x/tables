@@ -6,12 +6,14 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+mod clean;
 #[cfg(unix)]
 mod connect;
 mod edit;
 mod engine;
 mod find;
 mod grid;
+mod highlight;
 mod import;
 #[cfg(unix)]
 mod mcp;
@@ -109,6 +111,8 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Format", "Percent", "percent"),
         item!("Format", "Date", "date"),
         item!("Format", "Plain Text", "text"),
+        MenuItem::separator().menu("Format"),
+        item!("Format", "Highlight Cells…", "highlight"),
         item!("Table", "Insert Row Above", "row-above"),
         item!("Table", "Insert Row Below", "row-below"),
         item!("Table", "Insert Column Before", "col-left"),
@@ -121,6 +125,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Sort Descending", "sort-down"),
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
+        item!("Table", "Clean Up…", "clean"),
         MenuItem::separator().menu("Table"),
         item!("Table", "Rename Sheet", "sheet-rename"),
         item!("Table", "Duplicate Sheet", "sheet-duplicate"),

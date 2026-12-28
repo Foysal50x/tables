@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
+use super::highlight::{RULE_LIMIT, Rule, Rules};
 use super::parse::{self, Expr};
-use super::refs::{Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
+use super::refs::{Gone, Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Money, Value};
 
@@ -232,6 +233,7 @@ const START_ROWS: u32 = 200;
 pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
     widths: Rc<BTreeMap<u32, f32>>,
+    rules: Rules,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     cols: u32,
@@ -243,6 +245,7 @@ impl PartialEq for Sheet {
     fn eq(&self, other: &Self) -> bool {
         (self.header, self.cols, self.rows) == (other.header, other.cols, other.rows)
             && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
+            && (Rc::ptr_eq(&self.rules, &other.rules) || self.rules == other.rules)
             && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
     }
 }
@@ -252,6 +255,7 @@ impl Default for Sheet {
         Self {
             cells: Rc::default(),
             widths: Rc::default(),
+            rules: Rc::default(),
             header: false,
             cols: START_COLS,
             rows: START_ROWS,
@@ -294,6 +298,16 @@ impl Sheet {
 
     pub fn set_width(&mut self, col: u32, width: f32) {
         Rc::make_mut(&mut self.widths).insert(col, width.clamp(32.0, 800.0).round());
+    }
+
+    /// What fills cells by what they hold, the first one first.
+    pub fn rules(&self) -> &[Rule] {
+        &self.rules
+    }
+
+    pub fn set_rules(&mut self, mut rules: Vec<Rule>) {
+        rules.truncate(RULE_LIMIT);
+        self.rules = Rc::new(rules);
     }
 
     /// One past the last column and row that hold anything.
@@ -435,6 +449,10 @@ impl Sheet {
                     .collect(),
             );
         }
+        if !self.rules.is_empty() {
+            let rules = self.rules.iter().cloned();
+            self.rules = Rc::new(rules.filter_map(|r| r.spliced(edit)).collect());
+        }
         let resize = |n: u32, min: u32, max: u32| {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
@@ -443,6 +461,31 @@ impl Sheet {
         } else {
             self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
         }
+        self.grow();
+    }
+
+    /// Removes rows, as deleting them one by one would, in one pass.
+    pub fn remove_rows(&mut self, gone: &Gone) {
+        let old = std::mem::take(Rc::make_mut(&mut self.cells));
+        let cells = (old.into_iter())
+            .filter_map(|(p, mut c)| {
+                let p = Pos::new(p.col, gone.moved(p.row)?);
+                if c.is_formula() {
+                    c.input = parse::rewrite(&c.input, |r| match r.sheet {
+                        None => r.with(r.cells.without(gone)),
+                        Some(_) => Some(r.clone()),
+                    })
+                    .into();
+                }
+                Some((p, c))
+            })
+            .collect();
+        self.cells = Rc::new(cells);
+        if !self.rules.is_empty() {
+            let rules = self.rules.iter().cloned();
+            self.rules = Rc::new(rules.filter_map(|r| r.without(gone)).collect());
+        }
+        self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);
         self.grow();
     }
 
@@ -471,6 +514,13 @@ impl Sheet {
         parse::references(self.input(p))
             .iter()
             .any(|(r, _)| r.sheet.is_none() && r.rect().rows() > 1)
+    }
+
+    /// Whether a cell totals its column. In a column of running totals the rows beside it have
+    /// one too, and none of them does.
+    pub fn closes(&self, p: Pos) -> bool {
+        let is_total = |row: u32| self.is_total(Pos::new(p.col, row));
+        is_total(p.row) && !(p.row > 0 && is_total(p.row - 1)) && !is_total(p.row + 1)
     }
 
     /// The part of a selection a sort reorders: its filled rows, without the header or a total

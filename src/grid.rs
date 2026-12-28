@@ -13,7 +13,7 @@ use crate::actions;
 use crate::app::{App, Hold};
 use crate::edit::Place;
 use crate::engine::refs::same_name;
-use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Value, col_name, parse, value};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Tint, Value, col_name, parse, value};
 use crate::theme::{Theme, cell_font, font, text_width};
 
 pub const ROW_H: f32 = 26.0;
@@ -439,17 +439,25 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let mut x = x0;
     for c in cols.0..cols.1 {
         let w = sheet.width(c);
+        let filled = |row: u32, tint: Tint| {
+            el().absolute(x - hair, layer.y(row) - hair)
+                .size(w + hair, ROW_H + hair)
+                .fill(t.fill(tint))
+        };
+        // The empty cells of rows a rule fills.
+        let rows = (layer.rows.0..layer.rows.1).filter(|row| app.marks.has_row(*row));
+        for p in rows.map(|row| Pos::new(c, row)) {
+            if let Some(tint) = app.marks.fill(p).filter(|_| sheet.cell(p).is_none()) {
+                out.push(filled(p.row, tint));
+            }
+        }
         for (p, cell) in sheet
             .cells()
             .range(Pos::new(c, layer.rows.0)..Pos::new(c, layer.rows.1))
         {
             let y = layer.y(p.row);
-            if let Some(tint) = cell.style.fill {
-                out.push(
-                    el().absolute(x - hair, y - hair)
-                        .size(w + hair, ROW_H + hair)
-                        .fill(t.fill(tint)),
-                );
+            if let Some(tint) = app.marks.fill(*p).or(cell.style.fill) {
+                out.push(filled(p.row, tint));
             }
             if !cell.input.is_empty() && app.is_hit(*p) {
                 out.push(
@@ -515,7 +523,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
 
 fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
     let sheet = app.sheet();
-    let style = sheet.style(p);
+    let style = app.drawn_style(p);
     let computed = app.calc().values().get(&p);
     let value = computed.map_or(&Value::Empty, |c| &c.value);
     if let Value::Spark(ns) = value {
@@ -781,7 +789,7 @@ fn clamp(app: &App, r: Rect) -> Rect {
 
 fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     let sheet = app.sheet();
-    let style = sheet.style(p);
+    let style = app.drawn_style(p);
     let (x, y, w) = (col_x(sheet, p.col), layer.y(p.row), sheet.width(p.col));
     // Typing in the cell covers its fill.
     let fill = style.fill.filter(|_| place == Place::Bar);

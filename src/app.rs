@@ -8,11 +8,14 @@ use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
+use crate::clean::Cleaning;
 use crate::edit::{Editing, Place};
 use crate::engine::date::Order;
-use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, date};
+use crate::engine::highlight::Marks;
+use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, Style, date};
 use crate::find::Finder;
 use crate::grid::{self, Band};
+use crate::highlight::Highlighting;
 use crate::import::Import;
 use crate::samples;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
@@ -79,6 +82,13 @@ pub struct App {
     pub finder: Finder,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
+    /// A highlight rule being made or changed, and the text it looks for.
+    pub highlighting: Option<Highlighting>,
+    pub rule_text: TextEdit,
+    /// A look at what cleaning up would change.
+    pub cleaning: Option<Cleaning>,
+    /// What the rules of the sheet on screen fill.
+    pub marks: Marks,
     /// An earlier version of the open table, on screen in its place.
     pub viewing: Option<Viewing>,
     /// For what the browser answers later.
@@ -174,6 +184,10 @@ impl App {
             search: TextEdit::new(""),
             finder: Finder::default(),
             importing: None,
+            highlighting: None,
+            cleaning: None,
+            rule_text: TextEdit::new(""),
+            marks: Marks::default(),
             viewing: None,
             #[cfg(target_arch = "wasm32")]
             handle: None,
@@ -250,6 +264,8 @@ impl App {
     pub fn look(&mut self) {
         self.editing = None;
         self.popover = None;
+        self.highlighting = None;
+        self.cleaning = None;
         self.hold = None;
         self.tab_from = None;
         self.naming = None;
@@ -315,7 +331,16 @@ impl App {
 
     pub fn recalc(&mut self) {
         let doc = (self.viewing.as_ref()).map_or(&self.docs[self.open], |v| &v.doc);
-        self.book.run(&doc.book(), now_serial());
+        let now = now_serial();
+        self.book.run(&doc.book(), now);
+        self.marks = Marks::new(&doc.sheet().grid, self.book.on(doc.active()), now);
+    }
+
+    /// A cell's style as drawn, with the fill a rule gives it.
+    pub fn drawn_style(&self, p: Pos) -> Style {
+        let mut style = self.sheet().style(p);
+        style.fill = self.marks.fill(p).or(style.fill);
+        style
     }
 
     /// Runs one undoable change to the sheet on screen.

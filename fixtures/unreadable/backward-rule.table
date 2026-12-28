@@ -1,0 +1,1 @@
+{"version":3,"title":"Trip","modified":1798000000000,"sheets":[{"id":1,"name":"Sheet 1","header":true,"widths":[],"cells":[[0,0,"Spent",{}],[0,1,"12",{}]],"rules":[{"range":[0,5,0,1],"test":{"Above":{"Value":"10"}},"fill":"Red","row":true}]}]}

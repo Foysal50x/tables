@@ -205,7 +205,7 @@ fn plain(raw: &str) -> Cell {
 
 /// Digits that name something rather than count it, and lose some of themselves as a number:
 /// `00123`, `+8801712345678`, card numbers, and product codes such as `12E5`.
-fn is_code(raw: &str) -> bool {
+pub fn is_code(raw: &str) -> bool {
     let s = raw.trim();
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if let Some(rest) = s.strip_prefix('+') {
