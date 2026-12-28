@@ -1,11 +1,13 @@
 //! Evaluates one formula against already computed cells, and works out how its result reads.
 
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Deref;
 
 use super::functions;
 use super::parse::{Expr, Op};
-use super::refs::{Pos, Rect};
+use super::refs::{Link, Pos, Rect};
+use super::sheet::Results;
 use super::value::{ErrorKind, Format, Value};
 
 /// A cell's result and the format it shows in when the user hasn't chosen one.
@@ -17,10 +19,37 @@ pub struct Computed {
 
 pub type Values = BTreeMap<Pos, Computed>;
 
+/// A rect on one of the workbook's sheets.
+#[derive(Clone, Copy, Debug)]
+pub struct Area {
+    pub sheet: usize,
+    pub rect: Rect,
+}
+
+impl Deref for Area {
+    type Target = Rect;
+
+    fn deref(&self) -> &Rect {
+        &self.rect
+    }
+}
+
+impl Area {
+    /// Other cells of the same sheet.
+    pub fn with(self, rect: Rect) -> Self {
+        Self { rect, ..self }
+    }
+}
+
 pub struct Env<'a> {
-    pub values: &'a Values,
-    /// One past the last row and column holding anything, bounding `A:A`.
-    pub used: (u32, u32),
+    /// The results so far, by sheet.
+    pub sheets: &'a [Results],
+    /// Which sheet has a name, in lower case.
+    pub names: &'a HashMap<String, usize>,
+    /// One past the last column and row holding anything on each sheet, bounding `A:A`.
+    pub used: &'a [(u32, u32)],
+    /// The formula's own sheet.
+    pub sheet: usize,
     /// The formula's own cell.
     pub at: Pos,
     /// The local date and time as a serial.
@@ -33,33 +62,45 @@ pub struct Env<'a> {
 #[derive(Clone, Debug)]
 pub enum Arg {
     Val(Value),
-    Range(Rect),
+    Range(Area),
     Missing,
 }
 
 pub type Res<T> = Result<T, ErrorKind>;
 
 impl Env<'_> {
-    pub fn get(&self, p: Pos) -> Value {
-        self.values
-            .get(&p)
-            .map_or(Value::Empty, |c| c.value.clone())
+    pub fn get(&self, sheet: usize, p: Pos) -> Value {
+        self.sheets[sheet].value(p)
     }
 
-    /// The rect cut to the part of the sheet in use.
-    pub fn clip(&self, r: Rect) -> Option<Rect> {
-        let (cols, rows) = self.used;
-        (r.min.col < cols && r.min.row < rows).then(|| Rect {
-            min: r.min,
-            max: Pos::new(r.max.col.min(cols - 1), r.max.row.min(rows - 1)),
+    /// The cells a reference reads, unless there is no such sheet.
+    fn area(&self, link: &Link) -> Option<Area> {
+        let sheet = match &link.sheet {
+            None => self.sheet,
+            Some(name) => *self.names.get(&name.to_lowercase())?,
+        };
+        Some(Area {
+            sheet,
+            rect: link.rect(),
         })
     }
 
-    /// The non-empty cells in a rect, column by column.
-    pub fn filled(&self, r: Rect) -> impl Iterator<Item = (Pos, &Value)> {
+    /// The area cut to the part of its sheet in use.
+    pub fn clip(&self, r: Area) -> Option<Area> {
+        let (cols, rows) = self.used[r.sheet];
+        (r.min.col < cols && r.min.row < rows).then(|| {
+            r.with(Rect {
+                min: r.min,
+                max: Pos::new(r.max.col.min(cols - 1), r.max.row.min(rows - 1)),
+            })
+        })
+    }
+
+    /// The non-empty cells in an area, column by column.
+    pub fn filled(&self, r: Area) -> impl Iterator<Item = (Pos, &Value)> {
         self.clip(r).into_iter().flat_map(move |r| {
             (r.min.col..=r.max.col).flat_map(move |c| {
-                self.values
+                (self.sheets[r.sheet].values())
                     .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
                     .filter(|(_, v)| v.value != Value::Empty)
                     .map(|(p, v)| (*p, &v.value))
@@ -74,7 +115,7 @@ impl Env<'_> {
     pub fn arg(&self, e: &Expr) -> Arg {
         match e {
             Expr::Missing => Arg::Missing,
-            Expr::Ref(r) => Arg::Range(r.rect()),
+            Expr::Ref(r) => (self.area(r)).map_or(Arg::Val(Value::Err(ErrorKind::Ref)), Arg::Range),
             e => Arg::Val(self.eval(e)),
         }
     }
@@ -83,7 +124,7 @@ impl Env<'_> {
         match a {
             Arg::Val(v) => v.clone(),
             Arg::Missing => Value::Empty,
-            Arg::Range(r) if r.is_single() => self.get(r.min),
+            Arg::Range(r) if r.is_single() => self.get(r.sheet, r.min),
             Arg::Range(_) => Value::Err(ErrorKind::Value),
         }
     }
@@ -138,7 +179,7 @@ impl Env<'_> {
         use Format::{Auto, Currency, Date, Percent, Text};
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
         match e {
-            Expr::Ref(r) => self.range_format(r.rect()),
+            Expr::Ref(r) => self.area(r).map_or(Auto, |r| self.range_format(r)),
             Expr::Neg(a) | Expr::Plus(a) => self.format_of(a),
             Expr::Percent(_) => Percent,
             Expr::Binary(op, a, b) => {
@@ -185,12 +226,13 @@ impl Env<'_> {
                     "XLOOKUP" => first(2, 3),
                     "VLOOKUP" => match (args.get(1), args.get(2)) {
                         (Some(Expr::Ref(r)), Some(Expr::Num(n))) if *n >= 1.0 => {
-                            let r = r.rect();
-                            let col = r.min.col + *n as u32 - 1;
-                            self.range_format(Rect::new(
-                                Pos::new(col, r.min.row),
-                                Pos::new(col, r.max.row),
-                            ))
+                            self.area(r).map_or(Auto, |r| {
+                                let col = r.min.col + *n as u32 - 1;
+                                self.range_format(r.with(Rect::new(
+                                    Pos::new(col, r.min.row),
+                                    Pos::new(col, r.max.row),
+                                )))
+                            })
                         }
                         _ => Auto,
                     },
@@ -205,10 +247,10 @@ impl Env<'_> {
     }
 
     /// The first format found near the top of a range, which is enough for a column of like values.
-    fn range_format(&self, r: Rect) -> Format {
+    fn range_format(&self, r: Area) -> Format {
         self.filled(r)
             .take(8)
-            .filter_map(|(p, _)| self.values.get(&p))
+            .filter_map(|(p, _)| self.sheets[r.sheet].values().get(&p))
             .filter(|c| matches!(c.value, Value::Num(_)))
             .map(|c| c.format)
             .find(|f| *f != Format::Auto)

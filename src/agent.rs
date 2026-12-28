@@ -10,9 +10,9 @@ use serde_json::{Map, Value as Json, json};
 use crate::app::{App, now_serial};
 use crate::edit::tidy;
 use crate::engine::functions::FUNCTIONS;
-use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index};
+use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index, quoted};
 use crate::engine::{
-    Calc, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, parse,
+    Calc, Format, HAlign, Pos, Rect, Results, Sheet, Splice, Style, Tint, Value, col_name, parse,
 };
 use crate::store::{self, Doc, NamedSheet, SheetId};
 
@@ -31,12 +31,14 @@ pub fn instructions() -> String {
         "Tables is a small spreadsheet app on this computer. Edits appear in its window at once, \
          and the person can undo each call with Command-Z. A table has one or more sheets, shown as \
          tabs. With several, pass `sheet` to say which one a call is for. Put separate lists on \
-         separate sheets of one table when they belong together. Cells are named as in Excel: B2, A1:C9, \
+         separate sheets of one table when they belong together. A formula reads another sheet of \
+         its table as =SUM(Income!B2:B9), with quotes around a name that isn't one plain word: \
+         'Project Costs'!C5. Cells are named as in Excel: B2, A1:C9, \
          A:A. Use formulas for anything computed, so the table stays live. Right after \
          create_table, call open_table, so the person watches it take shape. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
          inside its cell; there are no other charts, merged cells, or formulas that read other \
-         sheets or tables. Functions: {}.",
+         tables. Functions: {}.",
         names.join(", ")
     )
 }
@@ -235,7 +237,7 @@ pub fn tools() -> Vec<Json> {
         ),
         tool(
             "rename_sheet",
-            "Rename a sheet. Its id stays the same.",
+            "Rename a sheet, in formulas too. Its id stays the same.",
             false,
             &["table", "sheet", "name"],
             json!({"table": table, "sheet": sheet_id, "name": sheet_name}),
@@ -469,24 +471,38 @@ fn target(app: &App, table: &str, sheet: Option<&str>) -> Result<(usize, usize),
 
 /// Refuses to move cells around under a half-typed entry, which would land in the wrong place.
 fn not_typing(app: &App, i: usize, k: usize) -> Result<(), String> {
-    if i == app.open && k == app.doc().active() && app.editing.is_some() {
-        return Err("The person is typing in a cell of this table. Try again shortly.".into());
+    let id = app.docs[i].sheets[k].id;
+    if i == app.open && app.editing.as_ref().is_some_and(|e| e.sheet == id) {
+        return Err("The person is typing in a cell of this sheet. Try again shortly.".into());
     }
     Ok(())
 }
 
-fn rect(range: &str) -> Result<Rect, String> {
+/// Refuses what would end or upset an entry being typed anywhere.
+fn not_typing_at_all(app: &App) -> Result<(), String> {
+    if app.editing.is_some() {
+        return Err("The person is typing in a cell. Try again shortly.".into());
+    }
+    Ok(())
+}
+
+/// A range such as `A1:D20` on the sheet named `on`. It may name that sheet, but no other.
+fn rect(range: &str, on: &str) -> Result<Rect, String> {
     let input = format!("={}", range.trim());
-    match parse::references(&input)[..] {
-        [(r, ref span)] if *span == (1..input.len()) => Ok(r.rect()),
+    match &parse::references(&input)[..] {
+        [(r, span)] if *span == (1..input.len()) && !r.is_within(on) => Err(format!(
+            "{range:?} is on another sheet than {on:?}, which this call is for. Pass that \
+             sheet’s id as `sheet`."
+        )),
+        [(r, span)] if *span == (1..input.len()) => Ok(r.rect()),
         _ => Err(format!(
             "{range:?} isn’t a range. Write one like B2 or A1:D20."
         )),
     }
 }
 
-fn cell(name: &str) -> Result<Pos, String> {
-    let r = rect(name)?;
+fn cell(name: &str, on: &str) -> Result<Pos, String> {
+    let r = rect(name, on)?;
     if r.is_single() {
         Ok(r.min)
     } else {
@@ -504,14 +520,14 @@ fn used(sheet: &Sheet) -> Option<Rect> {
     (cols > 0).then(|| Rect::new(Pos::new(0, 0), Pos::new(cols - 1, rows - 1)))
 }
 
-/// Runs `f` with a sheet and its current results.
+/// Runs `f` with a sheet and the current results of its whole table.
 fn with_results<T>(app: &App, i: usize, k: usize, f: impl FnOnce(&Sheet, &Calc) -> T) -> T {
     let sheet = &app.docs[i].sheets[k].grid;
-    if i == app.open && k == app.doc().active() {
-        return f(sheet, &app.calc);
+    if i == app.open {
+        return f(sheet, &app.book);
     }
     let mut calc = Calc::default();
-    calc.run(sheet, now_serial());
+    calc.run(&app.docs[i].book(), now_serial());
     f(sheet, &calc)
 }
 
@@ -556,8 +572,10 @@ fn list_sheets(app: &App, a: Table) -> Reply {
 fn read(app: &App, a: Read) -> Reply {
     let i = find(app, &a.table)?;
     let k = (a.sheet.as_deref()).map_or(Ok(0), |id| find_sheet(app, i, id))?;
-    let asked = a.range.as_deref().map(rect).transpose()?;
+    let on = &app.docs[i].sheets[k].name;
+    let asked = (a.range.as_deref()).map(|r| rect(r, on)).transpose()?;
     Ok(with_results(app, i, k, |sheet, calc| {
+        let calc = calc.on(k);
         let doc = &app.docs[i];
         let mut out = json!({
             "id": doc.id,
@@ -630,12 +648,13 @@ fn block(start: Pos, rows: &Rows) -> Result<Option<Rect>, String> {
     Ok(Some(Rect::new(start, max)))
 }
 
-fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) {
+/// Types `rows` into a sheet of a table whose sheets have the names `names`.
+fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows, names: &[&str]) {
     for (r, row) in rows.iter().enumerate() {
         for (c, value) in row.iter().enumerate() {
             let input = match value {
                 Json::Null => continue,
-                Json::String(s) => tidy(s),
+                Json::String(s) => tidy(s, names),
                 Json::Bool(b) => b.to_string().to_uppercase(),
                 other => other.to_string(),
             };
@@ -644,13 +663,21 @@ fn enter(sheet: &mut Sheet, start: Pos, rows: &Rows) {
     }
 }
 
-/// What an agent needs to check an edit: the formulas it wrote, and every error in the sheet.
+/// The cells of a sheet that show an error, each with what it means.
+fn errors(results: &Results) -> impl Iterator<Item = (Pos, String)> {
+    (results.values().iter()).filter_map(|(p, c)| match c.value {
+        Value::Err(e) => Some((*p, format!("{} {}", e.text(), e.explain()))),
+        _ => None,
+    })
+}
+
+/// What an agent needs to check an edit: the formulas it wrote, and every error in the table.
 /// Edited tables move in the list, so this looks them up again.
 fn report(app: &App, id: &str, sheet: SheetId, wrote: Option<Rect>) -> Reply {
     let i = find(app, id)?;
     let k = find_sheet(app, i, &sheet.to_string())?;
-    Ok(with_results(app, i, k, |sheet, calc| {
-        let doc = &app.docs[i];
+    Ok(with_results(app, i, k, |sheet, book| {
+        let (doc, calc) = (&app.docs[i], book.on(k));
         let mut out = json!({"id": id, "title": doc.title, "sheet": named(doc, k)});
         if let Some(r) = wrote {
             let results: Map<String, Json> = sheet
@@ -663,20 +690,22 @@ fn report(app: &App, id: &str, sheet: SheetId, wrote: Option<Rect>) -> Reply {
             out["range"] = json!(r.to_string());
             out["results"] = Json::Object(results);
         }
-        let errors: Map<String, Json> = calc
-            .values()
-            .iter()
-            .filter_map(|(p, c)| match c.value {
-                Value::Err(e) => Some((
-                    p.to_string(),
-                    json!(format!("{} {}", e.text(), e.explain())),
-                )),
-                _ => None,
+        let here: Map<String, Json> = errors(calc)
+            .map(|(p, e)| (p.to_string(), json!(e)))
+            .take(REPORT_LIMIT)
+            .collect();
+        if !here.is_empty() {
+            out["errors"] = Json::Object(here);
+        }
+        let elsewhere: Map<String, Json> = (doc.sheets.iter().enumerate())
+            .filter(|(other, _)| *other != k)
+            .flat_map(|(other, s)| {
+                errors(book.on(other)).map(|(p, e)| (format!("{}!{p}", quoted(&s.name)), json!(e)))
             })
             .take(REPORT_LIMIT)
             .collect();
-        if !errors.is_empty() {
-            out["errors"] = Json::Object(errors);
+        if !elsewhere.is_empty() {
+            out["errors_on_other_sheets"] = Json::Object(elsewhere);
         }
         out
     }))
@@ -687,7 +716,7 @@ fn create(app: &mut App, a: Create, tx: &mut Tx) -> Reply {
     let wrote = block(start, &a.rows)?;
     let mut sheet = Sheet::default();
     sheet.header = a.header;
-    enter(&mut sheet, start, &a.rows);
+    enter(&mut sheet, start, &a.rows, &[store::FIRST_NAME]);
     app.add_doc(a.title.trim(), vec![NamedSheet::first(sheet)]);
     app.touched_at(0, tx);
     let id = app.docs[0].id.clone();
@@ -696,20 +725,26 @@ fn create(app: &mut App, a: Create, tx: &mut Tx) -> Reply {
 
 fn write(app: &mut App, a: Write, tx: &mut Tx) -> Reply {
     let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
-    let start = cell(&a.start)?;
+    let start = cell(&a.start, &app.docs[i].sheets[k].name)?;
     let wrote = block(start, &a.rows)?;
     let (id, on) = ids(app, i, k);
-    app.change_at(i, k, tx, |s| enter(s, start, &a.rows));
+    app.edit_at(i, on, tx, |doc| {
+        let mut grid = std::mem::take(&mut doc.sheets[k].grid);
+        enter(&mut grid, start, &a.rows, &doc.names());
+        doc.sheets[k].grid = grid;
+    });
     report(app, &id, on, wrote)
 }
 
 fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
     let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
-    let sheet = &app.docs[i].sheets[k].grid;
+    let NamedSheet {
+        grid: sheet, name, ..
+    } = &app.docs[i].sheets[k];
     let rects = a
         .range
         .split(',')
-        .map(|range| Ok(sheet.trim(rect(range.trim())?)))
+        .map(|range| Ok(sheet.trim(rect(range.trim(), name)?)))
         .collect::<Result<Vec<_>, String>>()?;
     let u = used(sheet);
     let new: u64 = rects
@@ -756,7 +791,10 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
 
 fn lines(app: &mut App, a: Lines, delete: bool, tx: &mut Tx) -> Reply {
     let (i, k) = target(app, &a.table, a.sheet.as_deref())?;
-    not_typing(app, i, k)?;
+    // A formula being typed may name these cells from any sheet.
+    if i == app.open {
+        not_typing_at_all(app)?;
+    }
     let row = a.at.trim().parse::<u32>().ok();
     let (cols, at) = match row {
         Some(n) if (1..=MAX_ROWS).contains(&n) => (false, n - 1),
@@ -772,7 +810,7 @@ fn lines(app: &mut App, a: Lines, delete: bool, tx: &mut Tx) -> Reply {
     }
     let count = i64::from(count) * if delete { -1 } else { 1 };
     let (id, on) = ids(app, i, k);
-    app.change_at(i, k, tx, |s| s.splice(Splice { cols, at, count }));
+    app.splice_at(i, k, Splice { cols, at, count }, tx);
     report(app, &id, on, None)
 }
 
@@ -783,7 +821,7 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
     let sheet = &app.docs[i].sheets[k].grid;
     let region = match &a.range {
         Some(range) => {
-            let r = rect(range)?;
+            let r = rect(range, &app.docs[i].sheets[k].name)?;
             let (cols, rows) = sheet.used();
             if !(r.min.col..=r.max.col).contains(&col) {
                 return Err(format!("{r} doesn’t include column {}.", col_name(col)));
@@ -797,9 +835,12 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
         None => sheet.sort_region(Pos::new(col, u32::from(sheet.header))),
     };
     let region = region.ok_or("There aren’t two filled rows there to sort.")?;
-    let values = with_results(app, i, k, |_, calc| calc.values().clone());
+    let values = with_results(app, i, k, |_, calc| calc.on(k).values().clone());
     let (id, on) = ids(app, i, k);
-    app.change_at(i, k, tx, |s| s.sort(region, col, a.descending, &values));
+    let name = app.docs[i].sheets[k].name.clone();
+    app.change_at(i, k, tx, |s| {
+        s.sort(&name, region, col, a.descending, &values)
+    });
     let mut out = report(app, &id, on, None)?;
     out["sorted"] = json!(region.to_string());
     Ok(out)
@@ -842,7 +883,7 @@ fn ids(app: &App, i: usize, k: usize) -> (String, SheetId) {
 
 fn open(app: &mut App, a: Table, tx: &mut Tx) -> Reply {
     let i = find(app, &a.table)?;
-    not_typing(app, app.open, app.doc().active())?;
+    not_typing_at_all(app)?;
     let id = app.docs[i].id.clone();
     app.select_doc(&id, tx);
     Ok(json!({"id": id, "sheet": named(app.doc(), app.doc().active())}))
@@ -866,7 +907,9 @@ fn create_sheet(app: &mut App, a: NewSheet, tx: &mut Tx) -> Reply {
     let wrote = block(start, &a.rows)?;
     let mut grid = Sheet::default();
     grid.header = a.header;
-    enter(&mut grid, start, &a.rows);
+    let mut names = app.docs[i].names();
+    names.push(&name);
+    enter(&mut grid, start, &a.rows, &names);
     let (id, was_plain) = (app.docs[i].id.clone(), app.docs[i].is_plain());
     let on = app.add_sheet_at(i, name, grid, None, tx)?;
     Ok(with_note(app, was_plain, report(app, &id, on, wrote)?))
@@ -875,7 +918,7 @@ fn create_sheet(app: &mut App, a: NewSheet, tx: &mut Tx) -> Reply {
 fn open_sheet(app: &mut App, a: OneSheet, tx: &mut Tx) -> Reply {
     let i = find(app, &a.table)?;
     let k = find_sheet(app, i, &a.sheet)?;
-    not_typing(app, app.open, app.doc().active())?;
+    not_typing_at_all(app)?;
     let (id, on) = ids(app, i, k);
     app.select_doc(&id, tx);
     app.show_sheet(on, tx);
@@ -889,9 +932,13 @@ fn rename_sheet(app: &mut App, a: RenameSheet, tx: &mut Tx) -> Reply {
     if i == app.open && app.naming.is_some() {
         return Err("The person is renaming a sheet of this table. Try again shortly.".into());
     }
+    // A formula being typed may have its old name.
+    if i == app.open {
+        not_typing_at_all(app)?;
+    }
     let name = app.docs[i].check_name(&a.name, Some(on))?;
     let was_plain = app.docs[i].is_plain();
-    app.edit_at(i, on, tx, |doc| doc.sheets[k].name = name);
+    app.edit_at(i, on, tx, |doc| doc.rename_sheet(k, name));
     Ok(with_note(app, was_plain, report(app, &id, on, None)?))
 }
 

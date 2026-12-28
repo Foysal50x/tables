@@ -12,6 +12,7 @@ use rune_kit::{Kit, ScrollBar};
 use crate::actions;
 use crate::app::{App, Hold};
 use crate::edit::Place;
+use crate::engine::refs::same_name;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Value, col_name, parse, value};
 use crate::theme::{Theme, cell_font, font, text_width};
 
@@ -177,6 +178,14 @@ fn cell_at(app: &App, x: f32, y: f32, from: Zone) -> Pos {
     Pos::new(col_at(sheet, x - vx - GUTTER + sx), row)
 }
 
+/// Ends any entry before a press acts on a cell. True when that went back to the sheet the entry
+/// was for: the cell pressed is no longer on screen, and the one now in its place isn't meant.
+fn ends_away(app: &mut App, tx: &mut Tx) -> bool {
+    let shown = app.doc().sheet().id;
+    app.settle(tx);
+    app.doc().sheet().id != shown
+}
+
 fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
     let [x, y] = d.window;
     let p = cell_at(app, x, y, zone);
@@ -194,7 +203,9 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
                 app.point_at(a, b, tx);
                 return;
             }
-            app.settle(tx);
+            if ends_away(app, tx) {
+                return;
+            }
             app.tab_from = None;
             let from = app.sel().active;
             let extend = d.press_mods.shift;
@@ -348,7 +359,7 @@ fn fitted_width(app: &App, col: u32) -> f32 {
     let widest = sheet
         .filled(all)
         .into_iter()
-        .map(|p| text_width(&app.calc.display(sheet, p), sheet.style(p).bold))
+        .map(|p| text_width(&app.calc().display(sheet, p), sheet.style(p).bold))
         .fold(0.0, f32::max);
     if widest == 0.0 {
         crate::engine::sheet::DEFAULT_COL_WIDTH
@@ -359,7 +370,9 @@ fn fitted_width(app: &App, col: u32) -> f32 {
 
 fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
     let p = cell_at(app, at.x, at.y, zone);
-    app.settle(tx);
+    if ends_away(app, tx) {
+        return;
+    }
     let sheet = app.sheet();
     let last = Pos::new(sheet.cols() - 1, sheet.rows() - 1);
     let letters = zone == Zone::Strip && at.y - app.viewport[1] < HEAD_H;
@@ -415,7 +428,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let (y0, y1) = (layer.y(layer.rows.0), layer.y(layer.rows.1));
     let mut out = Vec::new();
 
-    let editing = app.editing.as_ref().map(|e| e.pos);
+    let editing = app.editing_here().map(|e| e.pos);
     let mut texts = Vec::new();
     let mut x = x0;
     for c in cols.0..cols.1 {
@@ -478,7 +491,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     }
     out.extend(texts);
     out.extend(marks(app, t, layer));
-    if let Some(e) = &app.editing
+    if let Some(e) = app.editing_here()
         && (layer.rows.0..layer.rows.1).contains(&e.pos.row)
     {
         out.push(editor(app, t, layer, e.pos, e.place));
@@ -489,7 +502,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
 fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
     let sheet = app.sheet();
     let style = sheet.style(p);
-    let computed = app.calc.values().get(&p);
+    let computed = app.calc().values().get(&p);
     let value = computed.map_or(&Value::Empty, |c| &c.value);
     if let Value::Spark(ns) = value {
         let ink = match (style.color, style.fill) {
@@ -499,12 +512,12 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
         };
         return canvas(spark(ns, w, ink))
             .key(p.to_string())
-            .label(app.calc.display(sheet, p))
+            .label(app.calc().display(sheet, p))
             .absolute(x, y)
             .size(w, ROW_H)
             .inert();
     }
-    let mut shown = app.calc.display(sheet, p);
+    let mut shown = app.calc().display(sheet, p);
     let align = style.align.unwrap_or(match value {
         Value::Num(_) => HAlign::Right,
         Value::Bool(_) | Value::Err(_) => HAlign::Center,
@@ -527,7 +540,7 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
         // Text runs on over empty neighbours.
         let free = |c: u32| {
             let q = Pos::new(c, p.row);
-            sheet.input(q).is_empty() && app.editing.as_ref().is_none_or(|e| e.pos != q)
+            sheet.input(q).is_empty() && app.editing_here().is_none_or(|e| e.pos != q)
         };
         let mut c = p.col;
         while need > w - 2.0 * PAD {
@@ -619,6 +632,7 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
     let r = sel.rect();
     if let Some(c) = &app.clip
         && c.doc == app.doc().id
+        && c.sheet == app.doc().sheet().id
         && meets(layer, c.rect)
     {
         out.push(
@@ -631,6 +645,13 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
     if let Some(e) = &app.editing {
         if app.input.text.starts_with('=') {
             for (i, (reference, _)) in parse::references(&app.input.text).iter().enumerate() {
+                let is_here = match &reference.sheet {
+                    Some(name) => same_name(name, &app.doc().sheet().name),
+                    None => app.editing_here().is_some(),
+                };
+                if !is_here {
+                    continue;
+                }
                 let r = app.sheet().trim(clamp(app, reference.rect()));
                 if meets(layer, r) {
                     let c = t.reference(i);
@@ -644,7 +665,8 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                 }
             }
         }
-        if e.place == Place::Bar && meets(layer, Rect::cell(e.pos)) {
+        if e.place == Place::Bar && app.editing_here().is_some() && meets(layer, Rect::cell(e.pos))
+        {
             out.push(
                 boxed(app, layer, Rect::cell(e.pos))
                     .key("selection")

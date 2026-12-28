@@ -2,8 +2,9 @@
 //! be highlighted while editing and rewritten in place when cells move.
 
 use std::ops::Range;
+use std::rc::Rc;
 
-use super::refs::{Axis, Corner, MAX_ROWS, Reference, Splice, col_index};
+use super::refs::{Axis, Corner, Link, MAX_ROWS, Rect, Reference, Splice, col_index};
 use super::value::ErrorKind;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11,7 +12,7 @@ pub enum Tok {
     Num(f64),
     Str(String),
     Name(String),
-    Ref(Reference),
+    Ref(Link),
     Err(ErrorKind),
     Op(Op),
     Percent,
@@ -48,7 +49,7 @@ pub enum Expr {
     Str(String),
     Bool(bool),
     Err(ErrorKind),
-    Ref(Reference),
+    Ref(Link),
     /// A left-out argument, as in `IF(A1,,2)`.
     Missing,
     Neg(Box<Expr>),
@@ -59,7 +60,7 @@ pub enum Expr {
 }
 
 impl Expr {
-    pub fn each_ref(&self, f: &mut impl FnMut(&Reference)) {
+    pub fn each_ref(&self, f: &mut impl FnMut(&Link)) {
         match self {
             Expr::Ref(r) => f(r),
             Expr::Neg(a) | Expr::Plus(a) | Expr::Percent(a) => a.each_ref(f),
@@ -81,6 +82,21 @@ pub fn tokenize(src: &str) -> (Vec<Token>, bool) {
     let mut i = 0;
     while i < b.len() {
         let start = i;
+        // Before anything else: `Q1!A1` starts with what could be a cell.
+        if let Some((sheet, len)) = scan_sheet(&src[i..]) {
+            let Some((cells, n)) = scan_ref(&src[i + len..]) else {
+                return (out, false);
+            };
+            i += len + n;
+            out.push(Token {
+                tok: Tok::Ref(Link {
+                    sheet: Some(sheet),
+                    cells,
+                }),
+                span: start..i,
+            });
+            continue;
+        }
         let tok = match b[i] {
             c if c.is_ascii_whitespace() => {
                 i += 1;
@@ -115,9 +131,9 @@ pub fn tokenize(src: &str) -> (Vec<Token>, bool) {
                 Tok::Err(kind)
             }
             c if c.is_ascii_alphanumeric() || matches!(c, b'$' | b'.' | b'_') => {
-                if let Some((reference, len)) = scan_ref(&src[i..]) {
+                if let Some((cells, len)) = scan_ref(&src[i..]) {
                     i += len;
-                    Tok::Ref(reference)
+                    Tok::Ref(Link { sheet: None, cells })
                 } else if c.is_ascii_digit() || c == b'.' {
                     let len = scan_number(&b[i..]);
                     let Ok(n) = src[i..i + len].parse() else {
@@ -197,7 +213,32 @@ fn scan_number(b: &[u8]) -> usize {
     i
 }
 
-/// A reference at the start of `s` and its length. `LOG10(` and `A1B` are names, not references.
+/// A sheet's name and the `!` after it at the start of `s`, and their length. Any word will do
+/// unquoted, though one that needs quotes gets them once the formula is entered.
+fn scan_sheet(s: &str) -> Option<(Rc<str>, usize)> {
+    if let Some(quoted) = s.strip_prefix('\'') {
+        let mut name = String::new();
+        let mut rest = quoted;
+        loop {
+            let end = rest.find('\'')?;
+            name.push_str(&rest[..end]);
+            rest = &rest[end + 1..];
+            match rest.strip_prefix('\'') {
+                Some(more) => {
+                    name.push('\'');
+                    rest = more;
+                }
+                None => break,
+            }
+        }
+        rest = rest.strip_prefix('!')?;
+        return (!name.is_empty()).then(|| (name.into(), s.len() - rest.len()));
+    }
+    let end = s.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')))?;
+    (end > 0 && s[end..].starts_with('!')).then(|| (s[..end].into(), end + 1))
+}
+
+/// A reference at the start of `s` and its length. `LOG10( and `A1B` are names, not references.
 fn scan_ref(s: &str) -> Option<(Reference, usize)> {
     let b = s.as_bytes();
     let (start, mut len) = scan_corner(s)?;
@@ -384,7 +425,7 @@ impl Parser<'_> {
 }
 
 /// Every reference in a formula with its byte span in `input` (which starts with `=`).
-pub fn references(input: &str) -> Vec<(Reference, Range<usize>)> {
+pub fn references(input: &str) -> Vec<(Link, Range<usize>)> {
     let Some(body) = input.strip_prefix('=') else {
         return Vec::new();
     };
@@ -398,7 +439,8 @@ pub fn references(input: &str) -> Vec<(Reference, Range<usize>)> {
         .collect()
 }
 
-fn rewrite(input: &str, f: impl Fn(&Reference) -> Option<Reference>) -> String {
+/// The input with each reference replaced, by #REF! for `None`.
+pub fn rewrite(input: &str, f: impl Fn(&Link) -> Option<Link>) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last = 0;
     for (r, span) in references(input) {
@@ -415,10 +457,44 @@ fn rewrite(input: &str, f: impl Fn(&Reference) -> Option<Reference>) -> String {
 
 /// The input as it reads copied `dcol` columns right and `drow` rows down.
 pub fn shift_input(input: &str, dcol: i64, drow: i64) -> String {
-    rewrite(input, |r| r.shifted(dcol, drow))
+    rewrite(input, |r| r.with(r.cells.shifted(dcol, drow)))
 }
 
-/// The input after rows or columns are inserted or deleted.
+/// The input as it reads `drow` rows down after its row was sorted there on the sheet `own`.
+/// Cells on other sheets haven't moved, so it goes on reading the same ones.
+pub fn sort_input(input: &str, drow: i64, own: &str) -> String {
+    rewrite(input, |r| {
+        if r.is_within(own) {
+            r.with(r.cells.shifted(0, drow))
+        } else {
+            Some(r.clone())
+        }
+    })
+}
+
+/// The input as it reads once the cells in `src` move from the sheet `from` to the sheet `to`,
+/// `by` columns and rows on. It goes on reading the same cells: those that moved with it, and
+/// the rest where they were.
+pub fn carry_input(input: &str, src: Rect, by: (i64, i64), from: &str, to: &str) -> String {
+    rewrite(input, |r| {
+        let reads = r.rect();
+        if r.is_within(from) && src.contains(reads.min) && src.contains(reads.max) {
+            r.on(None).with(r.cells.carried(by.0, by.1))
+        } else if r.sheet.is_none() {
+            Some(r.on(Some(from)))
+        } else if r.names(to) {
+            Some(r.on(None))
+        } else {
+            Some(r.clone())
+        }
+    })
+}
+
+/// The input after rows or columns are inserted or deleted on its own sheet. References that
+/// name a sheet, even that one, are the workbook's to rewrite.
 pub fn splice_input(input: &str, edit: Splice) -> String {
-    rewrite(input, |r| r.spliced(edit))
+    rewrite(input, |r| match r.sheet {
+        None => r.with(r.cells.spliced(edit)),
+        Some(_) => Some(r.clone()),
+    })
 }

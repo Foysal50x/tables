@@ -147,6 +147,11 @@ impl App {
                 self.popover = Some(Popover::Agents);
                 return true;
             }
+            // From a formula, these show another sheet to point at.
+            "sheet-next" | "sheet-previous" => {
+                let on = self.doc().sheet().id;
+                return self.sheet_command(id, on, tx);
+            }
             "sum" | "average" | "count" | "min" | "max" if self.editing.is_none() => {
                 self.total(id, tx);
                 return true;
@@ -195,12 +200,12 @@ impl App {
             "text" => self.format(Format::Text, tx),
             "more-decimals" => self.decimals(1, tx),
             "fewer-decimals" => self.decimals(-1, tx),
-            "row-above" => self.change(tx, |s| s.splice(rows(r.min.row, h))),
-            "row-below" => self.change(tx, |s| s.splice(rows(r.max.row + 1, h))),
-            "col-left" => self.change(tx, |s| s.splice(cols(r.min.col, w))),
-            "col-right" => self.change(tx, |s| s.splice(cols(r.max.col + 1, w))),
+            "row-above" => self.splice(rows(r.min.row, h), tx),
+            "row-below" => self.splice(rows(r.max.row + 1, h), tx),
+            "col-left" => self.splice(cols(r.min.col, w), tx),
+            "col-right" => self.splice(cols(r.max.col + 1, w), tx),
             "delete-rows" => {
-                self.change(tx, |s| s.splice(rows(r.min.row, -h)));
+                self.splice(rows(r.min.row, -h), tx);
                 let active = self.sel().active;
                 self.select(
                     Pos::new(active.col, r.min.row),
@@ -208,7 +213,7 @@ impl App {
                 );
             }
             "delete-cols" => {
-                self.change(tx, |s| s.splice(cols(r.min.col, -w)));
+                self.splice(cols(r.min.col, -w), tx);
                 let active = self.sel().active;
                 self.select(
                     Pos::new(r.min.col, active.row),
@@ -248,6 +253,10 @@ impl App {
         true
     }
 
+    fn splice(&mut self, edit: Splice, tx: &mut Tx) {
+        self.splice_at(self.open, self.doc().active(), edit, tx);
+    }
+
     /// The active cell's style, which the toolbar shows.
     pub fn style(&self) -> Style {
         self.sheet().style(self.sel().active)
@@ -255,7 +264,7 @@ impl App {
 
     /// The active cell's format, including one a formula took from its inputs.
     pub fn shown_format(&self) -> Format {
-        self.calc
+        self.calc()
             .values()
             .get(&self.sel().active)
             .map_or(self.style().format, |c| c.format)
@@ -292,7 +301,7 @@ impl App {
 
     fn decimals(&mut self, by: i8, tx: &mut Tx) {
         // Step from what the active cell shows now.
-        let shown = self.calc.display(self.sheet(), self.sel().active);
+        let shown = self.calc().display(self.sheet(), self.sel().active);
         let places = shown
             .split_once('.')
             .map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count());
@@ -310,8 +319,9 @@ impl App {
             self.sheet().sort_region(Pos::new(col, sel.active.row))
         };
         if let Some(region) = region {
-            let values = self.calc.values().clone();
-            self.change(tx, |s| s.sort(region, col, descending, &values));
+            let values = self.calc().values().clone();
+            let name = self.doc().sheet().name.clone();
+            self.change(tx, |s| s.sort(&name, region, col, descending, &values));
         }
     }
 
@@ -343,12 +353,12 @@ impl App {
     fn total(&mut self, id: &str, tx: &mut Tx) {
         let name = id.to_uppercase();
         let r = self.sheet().trim(self.sel().rect());
-        let numbers = self.calc.summary(r).numbers;
+        let numbers = self.calc().summary(r).numbers;
         if !r.is_single() && numbers > 0 {
             let row = r.max.row + 1;
             let cols: Vec<u32> = (r.min.col..=r.max.col)
                 .filter(|c| {
-                    self.calc
+                    self.calc()
                         .summary(Rect::new(Pos::new(*c, r.min.row), Pos::new(*c, r.max.row)))
                         .numbers
                         > 0
@@ -366,7 +376,7 @@ impl App {
             return;
         }
         let at = self.sel().active;
-        let number = |row: u32| matches!(self.calc.value(Pos::new(at.col, row)), Value::Num(_));
+        let number = |row: u32| matches!(self.calc().value(Pos::new(at.col, row)), Value::Num(_));
         let mut top = at.row;
         while top > 0 && number(top - 1) {
             top -= 1;
@@ -383,7 +393,7 @@ impl App {
         let rect = self.sheet().trim(self.sel().rect());
         let rows = (rect.min.row..=rect.max.row).map(|r| {
             (rect.min.col..=rect.max.col)
-                .map(|c| self.calc.display(self.sheet(), Pos::new(c, r)))
+                .map(|c| self.calc().display(self.sheet(), Pos::new(c, r)))
                 .collect()
         });
         let text = delimited::write(rows, '\t');
@@ -431,6 +441,12 @@ impl App {
                         doc.sheets[from].grid.put(p, Cell::default());
                     }
                 }
+                let names = (from.filter(|from| cut && *from != to))
+                    .map(|from| (doc.sheets[from].name.clone(), doc.sheets[to].name.clone()));
+                let by = (
+                    i64::from(dst.min.col) - i64::from(src.min.col),
+                    i64::from(dst.min.row) - i64::from(src.min.row),
+                );
                 let s = &mut doc.sheets[to].grid;
                 for p in dst.iter() {
                     let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
@@ -442,6 +458,10 @@ impl App {
                         );
                         cell.input =
                             crate::engine::parse::shift_input(&cell.input, dcol, drow).into();
+                    } else if let Some((from, to)) = names.as_ref().filter(|_| cell.is_formula()) {
+                        cell.input =
+                            crate::engine::parse::carry_input(&cell.input, src, by, from, to)
+                                .into();
                     }
                     s.put(p, cell);
                 }
@@ -484,7 +504,7 @@ impl App {
         let (cols, rows) = self.sheet().used();
         let row = |r| {
             (0..cols)
-                .map(|c| self.calc.display(self.sheet(), Pos::new(c, r)))
+                .map(|c| self.calc().display(self.sheet(), Pos::new(c, r)))
                 .collect()
         };
         delimited::write((0..rows).map(row), ',')
@@ -579,7 +599,7 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
             let heading = Pos::new(c, 0);
             let mut name = format!("Column {}", col_name(c));
             if sheet.header && !sheet.input(heading).is_empty() {
-                name = format!("{name} ({})", app.calc.display(sheet, heading));
+                name = format!("{name} ({})", app.calc().display(sheet, heading));
             }
             PopupItem::new(format!("{id}:{c}"), name)
         });

@@ -148,7 +148,10 @@ impl Window {
     }
 
     fn shown(&self, name: &str) -> String {
-        self.rt.state.calc.display(self.rt.state.sheet(), pos(name))
+        self.rt
+            .state
+            .calc()
+            .display(self.rt.state.sheet(), pos(name))
     }
 
     fn selected(&self) -> String {
@@ -1294,6 +1297,198 @@ mod sheets {
         assert!(within(&w));
     }
 
+    /// `Sheet 1` reading `Sheet 2`, whose A1 to A3 are 1, 2 and 4.
+    fn linked(formula: &str) -> Window {
+        let mut w = Window::blank();
+        w.click("sheet-add");
+        w.keys("1\n2\n4\n");
+        w.show_tab("Sheet 1");
+        w.click_cell("A1");
+        w.keys(&format!("{formula}\n"));
+        w
+    }
+
+    #[test]
+    fn an_edit_on_one_sheet_shows_in_formulas_on_another() {
+        let mut w = linked("=sum('sheet 2'!a:a");
+        assert_eq!(w.input("A1"), "=SUM('Sheet 2'!A:A)");
+        assert_eq!(w.shown("A1"), "7");
+        w.show_tab("Sheet 2");
+        w.click_cell("A1");
+        w.keys("10\n");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.shown("A1"), "16");
+        w.cmd('z');
+        assert_eq!(w.on_show(), "Sheet 2");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.shown("A1"), "7");
+    }
+
+    #[test]
+    fn formulas_follow_a_renamed_and_a_moved_sheet() {
+        let mut w = linked("='Sheet 2'!A3&\"'Sheet 2'!A3\"");
+        w.show_tab("Sheet 2");
+        w.run("sheet-rename");
+        w.keys("Income\n");
+        w.run("sheet-left");
+        assert_eq!(w.names(), ["Income", "Sheet 1"]);
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "=Income!A3&\"'Sheet 2'!A3\"");
+        assert_eq!(w.shown("A1"), "4'Sheet 2'!A3");
+        w.cmd('z');
+        w.cmd('z');
+        w.show_tab("Sheet 1");
+        assert!(w.input("A1").starts_with("='Sheet 2'!A3"));
+    }
+
+    #[test]
+    fn formulas_follow_rows_and_columns_edited_on_another_sheet() {
+        let mut w = linked("=SUM('Sheet 2'!A2:A3)");
+        w.show_tab("Sheet 2");
+        w.click_cell("A1");
+        w.run("row-above");
+        w.run("col-left");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.input("A1"), "=SUM('Sheet 2'!B3:B4)");
+        assert_eq!(w.shown("A1"), "6");
+        // Its own sheet's rows are not the ones it names.
+        w.click_cell("A1");
+        w.run("row-above");
+        assert_eq!(w.input("A2"), "=SUM('Sheet 2'!B3:B4)");
+        w.show_tab("Sheet 2");
+        w.click_cell("B3");
+        w.run("delete-cols");
+        w.show_tab("Sheet 1");
+        assert_eq!(
+            (w.input("A2"), w.shown("A2")),
+            ("=SUM(#REF!)", "#REF!".into())
+        );
+        w.cmd('z');
+        w.show_tab("Sheet 1");
+        assert_eq!(w.shown("A2"), "6");
+    }
+
+    #[test]
+    fn a_deleted_sheet_breaks_its_formulas_until_it_is_back() {
+        let mut w = linked("='Sheet 2'!A3");
+        w.show_tab("Sheet 2");
+        w.run("sheet-delete");
+        assert_eq!((w.input("A1"), w.shown("A1")), ("=#REF!", "#REF!".into()));
+        w.cmd('z');
+        w.show_tab("Sheet 1");
+        assert_eq!(
+            (w.input("A1"), w.shown("A1")),
+            ("='Sheet 2'!A3", "4".into())
+        );
+        // A formula for a sheet still to come waits for it.
+        w.click_cell("B1");
+        w.keys("=Later!A1\n");
+        assert_eq!(
+            (w.input("B1"), w.shown("B1")),
+            ("=Later!A1", "#REF!".into())
+        );
+        w.run("sheet-new");
+        w.keys("here\n");
+        w.run("sheet-rename");
+        w.keys("Later\n");
+        w.show_tab("Sheet 1");
+        assert_eq!(w.shown("B1"), "here");
+    }
+
+    #[test]
+    fn cut_formulas_go_on_reading_the_sheet_they_left() {
+        let mut w = Window::blank();
+        w.keys("5\n6\n=A1+A2\n");
+        w.click("sheet-add");
+        w.show_tab("Sheet 1");
+        w.drag(w.at("A2"), w.at("A3"));
+        w.cmd('x');
+        w.show_tab("Sheet 2");
+        w.click_cell("B5");
+        w.cmd('v');
+        w.frames(2);
+        assert_eq!(w.input("B6"), "='Sheet 1'!A1+B5");
+        assert_eq!(w.shown("B6"), "11");
+    }
+
+    #[test]
+    fn a_formula_points_at_another_sheets_cells() {
+        for back in ["\n", "tab"] {
+            let mut w = linked("x");
+            w.click_cell("B2");
+            w.keys("=SUM(");
+            w.show_tab("Sheet 2");
+            assert_eq!(w.on_show(), "Sheet 2");
+            assert_eq!(w.rt.state.input.text, "=SUM(");
+            w.drag(w.at("A1"), w.at("A3"));
+            assert_eq!(w.rt.state.input.text, "=SUM('Sheet 2'!A1:A3");
+            w.keys(")*");
+            if back == "tab" {
+                // Its own sheet's cells need no name, wherever the formula has been.
+                w.show_tab("Sheet 1");
+                w.click_cell("C2");
+                assert_eq!(w.rt.state.input.text, "=SUM('Sheet 2'!A1:A3)*C2");
+                w.keys("+");
+            }
+            w.keys("2\n");
+            assert_eq!(w.on_show(), "Sheet 1");
+            let want = if back == "tab" { "2" } else { "14" };
+            assert_eq!(w.shown("B2"), want);
+            assert_eq!(w.selected(), "B3");
+            w.show_tab("Sheet 2");
+            assert_eq!(w.input("B2"), "");
+        }
+    }
+
+    #[test]
+    fn leaving_a_formula_that_points_elsewhere_changes_nothing() {
+        let mut w = linked("x");
+        w.click_cell("B2");
+        w.keys("=");
+        w.show_tab("Sheet 2");
+        w.click_cell("A2");
+        w.press(Key::Escape, Mods::NONE);
+        assert_eq!((w.on_show().as_str(), w.input("B2")), ("Sheet 1", ""));
+        assert!(w.rt.state.editing.is_none());
+        // Double-pressing a tab to rename it ends the entry on the sheet it began on.
+        w.click_cell("B2");
+        w.keys("=1+");
+        let tab = w.tab("Sheet 2");
+        w.click(&tab);
+        w.click(&tab);
+        let first = &w.rt.state.doc().sheets[0].grid;
+        assert_eq!(first.input(pos("B2")), "=1+");
+        w.keys("Named\n");
+        assert_eq!(w.names(), ["Sheet 1", "Named"]);
+    }
+
+    #[test]
+    fn a_press_that_ends_a_formula_from_another_sheet_does_nothing_more() {
+        let mut w = linked("x");
+        w.click_cell("B2");
+        w.keys("=SUM(");
+        w.show_tab("Sheet 2");
+        w.click_cell("A3");
+        w.keys(")");
+        w.click_cell("D7");
+        assert_eq!(
+            (w.on_show().as_str(), w.shown("B2")),
+            ("Sheet 1", "4".into())
+        );
+        assert_eq!(w.selected(), "B2");
+    }
+
+    #[test]
+    fn functions_are_not_offered_for_a_cell_or_inside_quotes() {
+        let mut w = linked("x");
+        for (typed, offers) in [("=S", true), ("=Income!S", false), ("='My S", false)] {
+            w.click_cell("C3");
+            w.keys(typed);
+            assert_eq!(!w.rt.state.completions().is_empty(), offers, "{typed}");
+            w.press(Key::Escape, Mods::NONE);
+        }
+    }
+
     #[cfg(unix)]
     mod agents {
         use serde_json::{Value as Json, json};
@@ -1324,6 +1519,68 @@ mod sheets {
             assert_eq!(read["rows"], json!([["one", "2"]]));
             w.cmd('z');
             assert_eq!((w.on_show().as_str(), w.input("B1")), ("Sheet 1", ""));
+        }
+
+        #[test]
+        fn formulas_read_other_sheets_and_errors_there_are_reported() {
+            let mut w = linked("=SUM('Sheet 2'!A:A)");
+            let id = w.rt.state.doc().id.clone();
+            let two = w.rt.state.doc().sheets[1].id.to_string();
+            let args =
+                json!({"table": id, "sheet": "1", "start": "B1", "rows": [["='sheet 2'!a3*2"]]});
+            let wrote = w.ask("write_cells", args).unwrap();
+            assert_eq!(wrote["results"]["B1"], "8");
+            let args = json!({"table": id, "sheet": two, "start": "A3", "rows": [["=1/0"]]});
+            let wrote = w.ask("write_cells", args).unwrap();
+            assert!(wrote["errors"]["A3"].is_string());
+            let there = wrote["errors_on_other_sheets"].as_object().unwrap();
+            assert_eq!(
+                there.keys().collect::<Vec<_>>(),
+                ["'Sheet 1'!A1", "'Sheet 1'!B1"]
+            );
+            w.cmd('z');
+            // Off screen, results come from the whole table too.
+            w.click("table-budget");
+            let read = w.ask("read_table", json!({"table": id})).unwrap();
+            assert_eq!(read["rows"], json!([["7", "8"]]));
+            assert_eq!(read["inputs"]["B1"], "='Sheet 2'!A3*2");
+            let args = json!({"table": id, "sheet": two, "name": "Data"});
+            w.ask("rename_sheet", args).unwrap();
+            let read = w.ask("read_table", json!({"table": id})).unwrap();
+            assert_eq!(read["inputs"]["B1"], "=Data!A3*2");
+        }
+
+        #[test]
+        fn a_range_naming_another_sheet_is_refused() {
+            let mut w = linked("1");
+            let id = w.rt.state.doc().id.clone();
+            let read = |range: &str| json!({"table": id, "sheet": "1", "range": range});
+            let mut ask = |range: &str| w.ask("read_table", read(range));
+            assert!(ask("'Sheet 1'!A1:B2").is_ok());
+            for range in ["'Sheet 2'!A1", "Gone!A1"] {
+                assert!(ask(range).unwrap_err().contains("another sheet"));
+            }
+        }
+
+        #[test]
+        fn a_formula_being_typed_is_left_alone_while_it_points_elsewhere() {
+            let mut w = linked("x");
+            let id = w.rt.state.doc().id.clone();
+            w.click_cell("B2");
+            w.keys("=");
+            w.show_tab("Sheet 2");
+            let two = w.rt.state.doc().sheets[1].id.to_string();
+            for (tool, args) in [
+                ("delete_rows_or_columns", json!({"sheet": "1", "at": "1"})),
+                ("insert_rows_or_columns", json!({"sheet": two, "at": "1"})),
+                ("rename_sheet", json!({"sheet": two, "name": "New"})),
+                ("open_sheet", json!({"sheet": "1"})),
+            ] {
+                let mut args = args;
+                args["table"] = json!(id);
+                assert!(w.ask(tool, args).unwrap_err().contains("typing"), "{tool}");
+            }
+            assert_eq!(w.rt.state.input.text, "=");
         }
 
         #[test]
@@ -1467,14 +1724,18 @@ fn measure() {
         let json = store::Saved::of(&doc).json();
         println!("{rows} rows, {} cells, {} bytes", rows * 4, json.len());
         let mut calc = Calc::default();
-        time("  recalculate", &mut || {
-            calc.run(&doc.sheet().grid, 46_000.0)
-        });
+        time("  recalculate", &mut || calc.run(&doc.book(), 46_000.0));
         time("  write", &mut || {
             std::hint::black_box(store::Saved::of(&doc).json());
         });
         time("  read", &mut || {
             std::hint::black_box(store::Saved::parse(&json).unwrap().sheets());
+        });
+        let grid = &doc.sheet().grid;
+        let names = ["One", "Two", "Three", "Four", "Five"];
+        let five = names.map(|name| (name, grid));
+        time("  recalculate five such sheets", &mut || {
+            calc.run(&five, 46_000.0)
         });
     }
     time("open the app on its samples", &mut || {

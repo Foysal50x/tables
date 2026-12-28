@@ -13,6 +13,6 @@ pub mod value;
 #[cfg(test)]
 mod tests;
 
-pub use refs::{Pos, Rect, Splice, col_name};
-pub use sheet::{Calc, Cell, HAlign, Sheet, Style, Tint};
+pub use refs::{Link, Pos, Rect, Splice, col_name};
+pub use sheet::{Calc, Cell, HAlign, Results, Sheet, Style, Tint};
 pub use value::{Format, Value};

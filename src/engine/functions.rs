@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 
 use super::date;
+use super::eval::Area;
 use super::eval::{Arg, Env, Res};
 use super::parse::Expr;
 use super::refs::{Pos, Rect};
@@ -194,7 +195,7 @@ impl Args<'_, '_> {
         Ok(self.raw(i)?.as_text()?.to_string())
     }
 
-    fn range(&self, i: usize) -> Res<Rect> {
+    fn range(&self, i: usize) -> Res<Area> {
         match self.args.get(i).map(|e| self.env.arg(e)) {
             Some(Arg::Range(r)) => Ok(r),
             Some(Arg::Val(Value::Err(e))) => Err(e),
@@ -267,8 +268,10 @@ impl Args<'_, '_> {
         {
             return Err(BAD);
         }
-        let offset = |r: Rect, p: Pos| (p.col - r.min.col, p.row - r.min.row);
-        let at = |r: Rect, o: (u32, u32)| self.env.get(Pos::new(r.min.col + o.0, r.min.row + o.1));
+        let offset = |r: Area, p: Pos| (p.col - r.min.col, p.row - r.min.row);
+        let at = |r: Area, o: (u32, u32)| {
+            (self.env).get(r.sheet, Pos::new(r.min.col + o.0, r.min.row + o.1))
+        };
         // Start from a criterion only filled cells can meet when there is one.
         let lead = pairs.iter().position(|(_, c)| !c.matches(&Value::Empty));
         let hits: Vec<(u32, u32)> = match lead {
@@ -280,10 +283,16 @@ impl Args<'_, '_> {
                     .map(|(p, _)| offset(*r, p))
                     .collect()
             }
-            None => self
-                .env
-                .clip(shape)
-                .map_or_else(Vec::new, |r| r.iter().map(|p| offset(shape, p)).collect()),
+            // Blank cells can match, down to the last row in use on any of the sheets read.
+            None => {
+                let (cols, rows) = (pairs.iter().enumerate())
+                    .filter(|(i, (r, _))| *i == 0 || r.sheet != shape.sheet)
+                    .filter_map(|(_, (r, _))| self.env.clip(*r))
+                    .fold((0, 0), |(c, r), a| (c.max(a.cols()), r.max(a.rows())));
+                (0..rows)
+                    .flat_map(|r| (0..cols).map(move |c| (c, r)))
+                    .collect()
+            }
         };
         Ok(hits
             .into_iter()
@@ -292,17 +301,17 @@ impl Args<'_, '_> {
     }
 
     /// The numbers in `target` at the offsets that match.
-    fn matched_nums(&self, target: Rect, from: usize) -> Res<Vec<f64>> {
+    fn matched_nums(&self, target: Area, from: usize) -> Res<Vec<f64>> {
         self.nums_at(target, self.matching(from)?)
     }
 
-    fn nums_at(&self, target: Rect, hits: Vec<(u32, u32)>) -> Res<Vec<f64>> {
+    fn nums_at(&self, target: Area, hits: Vec<(u32, u32)>) -> Res<Vec<f64>> {
         let mut out = Vec::new();
         for (c, r) in hits {
-            match self
-                .env
-                .get(Pos::new(target.min.col + c, target.min.row + r))
-            {
+            match self.env.get(
+                target.sheet,
+                Pos::new(target.min.col + c, target.min.row + r),
+            ) {
                 Value::Num(n) => out.push(n),
                 Value::Err(e) => return Err(e),
                 _ => {}
@@ -313,7 +322,7 @@ impl Args<'_, '_> {
 
     /// The index of a value along a one-dimensional range. `approx` finds the last value not
     /// greater than it, in ascending data.
-    fn position(&self, want: &Value, r: Rect, approx: bool) -> Res<u32> {
+    fn position(&self, want: &Value, r: Area, approx: bool) -> Res<u32> {
         let vertical = r.cols() == 1;
         if !vertical && r.rows() != 1 {
             return Err(ErrorKind::NA);
@@ -611,7 +620,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             )
         }
         "SUMPRODUCT" => {
-            let rects: Vec<Rect> = (0..a.len()).map(|i| a.range(i)).collect::<Res<_>>()?;
+            let rects: Vec<Area> = (0..a.len()).map(|i| a.range(i)).collect::<Res<_>>()?;
             let first = *rects.first().ok_or(BAD)?;
             if rects
                 .iter()
@@ -624,7 +633,7 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                 let (dc, dr) = (p.col - first.min.col, p.row - first.min.row);
                 let mut product = 1.0;
                 for r in &rects {
-                    product *= match env.get(Pos::new(r.min.col + dc, r.min.row + dr)) {
+                    product *= match env.get(r.sheet, Pos::new(r.min.col + dc, r.min.row + dr)) {
                         Value::Num(n) => n,
                         Value::Err(e) => return Err(e),
                         _ => 0.0,
@@ -797,8 +806,8 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
                     |r, i, k| Pos::new(r.min.col + i, r.min.row + k),
                 )
             };
-            let i = a.position(&want, keys, approx)?;
-            zero_if_empty(env.get(at(r, i, k)))
+            let i = a.position(&want, r.with(keys), approx)?;
+            zero_if_empty(env.get(r.sheet, at(r.rect, i, k)))
         }
         "XLOOKUP" => {
             let (keys, results) = (a.range(1)?, a.range(2)?);
@@ -808,7 +817,10 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             match a.position(&a.val(0)?, keys, false) {
                 Ok(i) => {
                     let (dc, dr) = if keys.cols() == 1 { (0, i) } else { (i, 0) };
-                    zero_if_empty(env.get(Pos::new(results.min.col + dc, results.min.row + dr)))
+                    zero_if_empty(env.get(
+                        results.sheet,
+                        Pos::new(results.min.col + dc, results.min.row + dr),
+                    ))
                 }
                 Err(_) if a.has(3) => a.raw(3),
                 Err(e) => Err(e),
@@ -838,10 +850,10 @@ pub fn call(env: &Env<'_>, name: &str, args: &[Expr]) -> Res<Value> {
             if row < 1 || col < 1 || row > i64::from(r.rows()) || col > i64::from(r.cols()) {
                 return Err(ErrorKind::Ref);
             }
-            zero_if_empty(env.get(Pos::new(
-                r.min.col + col as u32 - 1,
-                r.min.row + row as u32 - 1,
-            )))
+            zero_if_empty(env.get(
+                r.sheet,
+                Pos::new(r.min.col + col as u32 - 1, r.min.row + row as u32 - 1),
+            ))
         }
         "CHOOSE" => {
             let i = a.int(0)?;

@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 and 1 are done: tables can have several sheets. Phase 2 is next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -128,9 +128,9 @@ Support common workbook-local qualified references:
 ='Project Costs'!C5
 ~~~
 
-- Extend parse.rs and refs.rs to represent optional sheet qualification for cells and ranges, including quoted names, escaped apostrophes and absolute/relative references. Resolve to stable IDs while retaining readable formula text. Update references on rename, not string literals.
+- Extend parse.rs and refs.rs to represent optional sheet qualification for cells and ranges, including quoted names, escaped apostrophes and absolute/relative references. Formulas keep the sheet’s name as readable text, resolved to a sheet at each recalculation. Update references on rename, not string literals.
 - Extend the dependency graph and eval.rs/Calc to use (sheet ID, cell position) keys. All sheets recalculate correctly regardless of visible tab. Start with correct sparse full-workbook recalculation; optimize incremental invalidation from measurements.
-- Detect cycles spanning sheets; missing/deleted references produce #REF!; undo restores dependencies and values. Maintain reference rewriting for row/column insertion/removal, copy, fill, paste and sorting. Specify cross-sheet relative/absolute behavior.
+- Detect cycles spanning sheets; missing/deleted references produce #REF!; undo restores dependencies and values. Maintain reference rewriting for row/column insertion/removal, copy, fill, paste and sorting. Copying and filling shift relative references to other sheets, as on one sheet. Sorting leaves them alone, since the cells they name have not moved.
 - **Naming rules.** Names that are not plain ASCII words, or that read as a cell, column, number or TRUE/FALSE (`Q1`, `Jan`, `2026`), must be quoted. The tokenizer reads `Q1` as a cell today, so it must look for `!` first. Names in any script work when quoted. The app adds the quotes when it writes the reference.
 - **Missing sheets.** Deleting a sheet rewrites references to it as #REF!, as deleting a row does now, so a new sheet with the old name does not silently take over. A typed reference to a sheet that does not exist shows #REF! but keeps its text.
 - **Moving cells.** Cutting between sheets of one workbook moves the cells in one undoable step. Pasting into another workbook keeps the reference text, which resolves by name there.
@@ -228,7 +228,7 @@ These go beyond a conventional small spreadsheet. The first four are determinist
 - [x] **M1 — Model:** Workbook IDs, named sheets and v2 serializer with backward-compatible reading, rollback backups, stable hashes and sheet IDs, workbook undo and revision numbers, sync conflict tests.
 - [x] **M2 — UI:** Compact tabs, keyboard navigation, sheet lifecycle, independent view state and transaction undo; verify accessibility and dark/light modes. The VoiceOver pass on a real Mac is still to do.
 - [x] **M3 — MCP:** Sheet-aware operations, deterministic defaults, old-client compatibility and tests for invalid inputs.
-- [ ] **M4 — Formula engine:** Qualified references, dependency/cycle checks and cross-sheet reference maintenance.
+- [x] **M4 — Formula engine:** Qualified references, dependency/cycle checks and cross-sheet reference maintenance.
 - [ ] **M5a — Everyday gaps:** Find and replace, regional formats, safe import and append, version history; then highlight rules, clean up, paste values, checkboxes, Summarize by, print and the two agent tools.
 - [ ] **M5b — Productivity:** Workbook search, command palette and filters; then freeze panes, validation, templates, XLSX and small charts, individually. Merged cells last, if at all.
 - [ ] **M6 — AI foundation:** Typed operation plans, local validation/dry-run/diff/atomic apply; fake providers, permission boundaries, revision/idempotency tests.
