@@ -16,5 +16,16 @@
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.74"
+  },
+  "overrides": {
+    "@mapbox/node-pre-gyp": {
+      "tar": "^8.0.2"
+    },
+    "readdir-glob": {
+      "minimatch": "^11.0.21"
+    },
+    "vgpu": {
+      "@modelcontextprotocol/server": "^2.6.0"
+    }
   }
 }
