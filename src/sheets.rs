@@ -6,7 +6,7 @@ use rune_kit::headless::{TabActivation, TabStrip, TabStripItem, TabStripItemStat
 
 use crate::app::{App, now_ms};
 use crate::engine::Sheet;
-use crate::store::{NamedSheet, SHEET_LIMIT, SheetId};
+use crate::store::{Doc, NamedSheet, SHEET_LIMIT, SheetId};
 use crate::theme::{Theme, font, icons, text_width};
 use crate::ui;
 
@@ -170,6 +170,15 @@ impl App {
     pub fn may_have_checks(&mut self) -> bool {
         self.doc().has_checks()
             || self.may_need_newer("told.checks", "tables that limit what cells hold")
+    }
+
+    /// The same for all that another table has.
+    pub fn may_hold(&mut self, doc: &Doc) -> bool {
+        (!doc.has_sheets() || self.may_have_sheets())
+            && (!doc.has_rules() || self.may_have_rules())
+            && (!doc.has_filters() || self.may_have_filters())
+            && (!doc.has_frozen() || self.may_have_frozen())
+            && (!doc.has_checks() || self.may_have_checks())
     }
 
     /// `told` is set once the person has agreed to a folder holding such tables.

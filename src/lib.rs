@@ -31,6 +31,7 @@ mod summarize;
 mod swipe;
 #[cfg(not(target_arch = "wasm32"))]
 mod sync;
+mod templates;
 mod theme;
 mod ui;
 #[cfg(test)]
@@ -96,6 +97,16 @@ fn menus() -> Vec<MenuItem<App>> {
     }
     let items = vec![
         item!("File", "new"),
+        MenuItem::submenu(
+            "New from Template",
+            templates::ALL.map(|(id, name)| {
+                MenuItem::with_action(name, |s: &mut App, tx: &mut Tx| {
+                    s.command(id, tx);
+                })
+                .id(id)
+            }),
+        )
+        .menu("File"),
         item!("File", "sheet-new"),
         item!("File", "import"),
         item!("File", "import-sheet"),

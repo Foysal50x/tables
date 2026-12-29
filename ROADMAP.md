@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, and validation are done, templates are next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, and templates are done, XLSX interchange is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -170,7 +170,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Filters (done) | Header menu with value/text/number/date filters and clear indicators; hide rows non-destructively. Copy, fill, clear and selection totals skip hidden rows; formulas still count them; sorting keeps the filter |
 | Freeze rows/columns (done) | Context action; preserve existing header behavior |
 | Validation (done) | Simple dropdown choices and number/date rules in the cell context menu |
-| Templates | Optional New menu with budget, inventory, expense, project and content-planner workbooks |
+| Templates (done) | Optional New menu with budget, inventory, expense, project and content-planner workbooks |
 | XLSX import/export | Preserve sheets, supported formulas and formats; explicit warnings for unsupported features; test round-trips rather than promise full Excel fidelity. Warn when a file exceeds the app's 702 columns or 100,000 rows; bound unpacked size and reject external links and macros |
 | Small charts | Select a range to make a compact line/bar/column/pie chart; editable data and labels; retain existing sparklines |
 | Merged cells | Lower priority; implement only after sort, clipboard, reference and undo semantics are clear |

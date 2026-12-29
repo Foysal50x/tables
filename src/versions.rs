@@ -308,12 +308,7 @@ impl App {
     /// what it replaces is kept as a version.
     pub fn restore_version(&mut self, tx: &mut Tx) {
         let Some(v) = self.viewing.take() else { return };
-        let is_fine = (!v.doc.has_sheets() || self.may_have_sheets())
-            && (!v.doc.has_rules() || self.may_have_rules())
-            && (!v.doc.has_filters() || self.may_have_filters())
-            && (!v.doc.has_frozen() || self.may_have_frozen())
-            && (!v.doc.has_checks() || self.may_have_checks());
-        if !is_fine {
+        if !self.may_hold(&v.doc) {
             self.viewing = Some(v);
             return;
         }

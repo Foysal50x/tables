@@ -25,6 +25,7 @@ use crate::sheets;
 use crate::store::{self, Doc};
 use crate::summarize;
 use crate::swipe;
+use crate::templates;
 use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
 
@@ -261,7 +262,14 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
             icon_button(t, "hide-sidebar", "Hide Sidebar", &icons::SIDEBAR, false)
                 .on_press(command("sidebar")),
         )
-        .child(icon_button(t, "new", "New Table", &icons::COMPOSE, false).on_press(command("new")));
+        .child(icon_button(t, "new", "New Table", &icons::COMPOSE, false).on_press(command("new")))
+        .child(
+            button(t, "templates", "New from Template")
+                .min_w(0.0)
+                .w(16.0)
+                .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
+                .on_press(|_: &mut App, tx: &mut Tx| open_menu(tx, templates::menu(), "templates")),
+        );
 
     let query = &app.search.text;
     let mut field = row()

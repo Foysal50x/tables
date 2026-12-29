@@ -39,6 +39,11 @@ const READING: &[&str] = &[
 /// The commands about whole tables, which close an earlier version first.
 const ABOUT_TABLES: &[&str] = &[
     "new",
+    "new-budget",
+    "new-expenses",
+    "new-inventory",
+    "new-project",
+    "new-content",
     "import",
     "import-sheet",
     "import-rows",
@@ -397,6 +402,7 @@ impl App {
             _ if let Some(money) = id.strip_prefix("currency:").and_then(Money::from_code) => {
                 self.format(Format::Currency(money), tx);
             }
+            _ if id.starts_with("new-") => return self.new_from(id, tx),
             _ => match id.split_once(':').map(|(way, col)| (way, col.parse())) {
                 Some((way @ ("sort-up" | "sort-down"), Ok(col))) => {
                     self.sort(col, way == "sort-down", tx);
