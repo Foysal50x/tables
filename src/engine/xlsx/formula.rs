@@ -144,6 +144,9 @@ pub fn is_restless(e: &Expr) -> bool {
 
 /// A table's formula for Excel's, which has no `=`. `None` when a table can't work it out.
 pub fn from_excel(text: &str) -> Option<(String, Expr)> {
+    if text.len() > LONGEST {
+        return None;
+    }
     let mut input = String::with_capacity(text.len() + 1);
     input.push('=');
     let mut rest = text;

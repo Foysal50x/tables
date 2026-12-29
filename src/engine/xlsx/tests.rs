@@ -38,7 +38,7 @@ type Opened = (Vec<(String, Sheet)>, Vec<String>);
 
 /// A file's sheets, and what was left out of them.
 fn open(bytes: &[u8]) -> Result<Opened, String> {
-    let book = colors(|c| read(bytes, c, 46_000.0))?;
+    let book = colors(|c| read(bytes, c, 46_000.0, 3))?;
     Ok((book.sheets, book.notes.lines()))
 }
 
@@ -302,7 +302,14 @@ fn a_small_file_cannot_unpack_without_end() {
     let mut zip = zip::Archive::open(&packed, (1 << 20) + 5).unwrap();
     assert!(zip.read("a").is_ok());
     assert!(zip.read("a").is_err());
-    // A text that many cells share, and a long formula, are only as large as they are once.
+    // Neither can a text that many cells share.
+    let shared = format!("<sst><si><t>{}</t></si></sst>", "0".repeat(1 << 20));
+    let cells = "<c t='s'><v>0</v></c>".repeat(300);
+    let bytes = excel(
+        &format!("<sheetData><row r='1'>{cells}</row></sheetData>"),
+        &[("xl/texts.xml", &shared)],
+    );
+    assert!(open(&bytes).unwrap_err().contains("too large"));
     let long = "1+".repeat(200) + "1";
     let first = format!("<c r='A1'><f t='shared' si='0'>{long}</f></c>");
     let rest = "<c><f t='shared' si='0'/></c>".repeat(3);

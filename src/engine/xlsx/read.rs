@@ -26,9 +26,9 @@ pub struct Book {
     pub notes: Notes,
 }
 
-/// Reads an Excel file. `now` is for formulas such as TODAY, whose results are compared with those
-/// in the file.
-pub fn read(bytes: &[u8], colors: &Colors, now: f64) -> Result<Book, String> {
+/// Reads an Excel file of at most `most` sheets. `now` is for formulas such as TODAY, whose results
+/// are compared with those in the file.
+pub fn read(bytes: &[u8], colors: &Colors, now: f64, most: usize) -> Result<Book, String> {
     let mut zip = Archive::open(bytes, ROOM)?;
     let main = (relations(&mut zip, "")?.into_iter())
         .find(|r| r.kind == "officeDocument")
@@ -59,6 +59,12 @@ pub fn read(bytes: &[u8], colors: &Colors, now: f64) -> Result<Book, String> {
     };
     let text = zip.read(&main)?;
     let Listed { sheets, is_1904 } = list(&text)?;
+    if sheets.len() > most {
+        return Err(format!(
+            "The file has {} sheets, and a table can have {most}.",
+            sheets.len()
+        ));
+    }
     let mut job = Job {
         looks: &looks,
         texts: &texts,
@@ -695,12 +701,12 @@ impl Job<'_> {
             return Ok(());
         }
         let (value, own) = self.value(&raw, &mut style);
-        // Not a text that other cells share.
-        if raw.kind == "s" && Rc::strong_count(&own) == 1 {
-            self.room = (self.room.checked_sub(own.len())).ok_or(TOO_LARGE)?;
+        // Each cell's result is a copy of a text that many share in the file.
+        if raw.kind == "s" {
+            self.take_room(own.len())?;
         }
         let formula = match &raw.formula {
-            Some(f) => self.formula(f, p, r),
+            Some(f) => self.formula(f, p, r)?,
             None => None,
         };
         let input: Rc<str> = match formula {
@@ -795,12 +801,18 @@ impl Job<'_> {
 
     /// A formula as a table has it, and whether what it comes to can change on its own. `None`
     /// keeps what the file has it come to.
-    fn formula(&mut self, f: &RawFormula, p: Pos, r: &mut Reading) -> Option<(Rc<str>, bool)> {
+    fn formula(
+        &mut self,
+        f: &RawFormula,
+        p: Pos,
+        r: &mut Reading,
+    ) -> Result<Option<(Rc<str>, bool)>, String> {
         let own = (!f.is_other && !f.text.is_empty())
             .then(|| formula::from_excel(&f.text))
             .flatten();
         let found = match (own, f.shared.and_then(|i| r.shared.get(&i))) {
             (Some((input, expr)), _) => {
+                self.take_room(input.len())?;
                 let input: Rc<str> = input.into();
                 if let Some(i) = f.shared {
                     r.shared.insert(i, (p, input.clone()));
@@ -809,19 +821,23 @@ impl Job<'_> {
             }
             // One of several cells with the same formula, which only the first has.
             (None, Some((from, input))) if f.text.is_empty() => {
+                self.take_room(input.len())?;
                 let by = |to: u32, from: u32| i64::from(to) - i64::from(from);
                 let moved = parse::shift_input(input, by(p.col, from.col), by(p.row, from.row));
-                let expr = parse::parse(&moved[1..]).ok()?;
-                Some((moved.into(), formula::is_restless(&expr)))
+                (parse::parse(&moved[1..]).ok())
+                    .map(|expr| (moved.into(), formula::is_restless(&expr)))
             }
             _ => None,
         };
-        let room = (found.as_ref()).and_then(|(input, _)| self.room.checked_sub(input.len()));
-        match room {
-            Some(room) => self.room = room,
-            None => self.notes.add(UNKNOWN, 1),
+        if found.is_none() {
+            self.notes.add(UNKNOWN, 1);
         }
-        room.and(found)
+        Ok(found)
+    }
+
+    fn take_room(&mut self, len: usize) -> Result<(), String> {
+        self.room = self.room.checked_sub(len).ok_or(TOO_LARGE)?;
+        Ok(())
     }
 
     /// Notes formulas that come to something else here than in the file.

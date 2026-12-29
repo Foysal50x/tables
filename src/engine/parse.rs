@@ -371,7 +371,12 @@ impl Parser<'_> {
             Expr::Plus(Box::new(self.unary()?))
         } else {
             let mut e = self.primary()?;
+            let mut signs = 0;
             while self.eat(&Tok::Percent) {
+                signs += 1;
+                if signs > MAX_DEPTH {
+                    return Err(ErrorKind::Parse);
+                }
                 e = Expr::Percent(Box::new(e));
             }
             e

@@ -33,13 +33,7 @@ fn with_colors<T>(f: impl FnOnce(&Colors) -> T) -> T {
 
 impl Workbook {
     pub fn new(file: &str, title: &str, bytes: &[u8]) -> Result<Self, String> {
-        let book = with_colors(|colors| xlsx::read(bytes, colors, now_serial()))?;
-        if book.sheets.len() > SHEET_LIMIT {
-            return Err(format!(
-                "The file has {} sheets, and a table can have {SHEET_LIMIT}.",
-                book.sheets.len()
-            ));
-        }
+        let book = with_colors(|colors| xlsx::read(bytes, colors, now_serial(), SHEET_LIMIT))?;
         let sheets = (1..).zip(book.sheets);
         let sheets = sheets.map(|(id, (name, grid))| NamedSheet::new(id, name, grid));
         let mut doc = Doc::with_sheets(String::new(), title.into(), now_ms(), sheets.collect());
