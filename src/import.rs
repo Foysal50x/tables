@@ -1,4 +1,5 @@
-//! Importing a CSV file: a look at what it will become, and the ways to correct that first.
+//! Importing a file. For a CSV file, a look at what it will become, and the ways to correct that
+//! first.
 
 use rune::{Align, El, FileHandle, PopupItem, PopupMenu, Tx, col, el, row, text};
 use rune_kit::{Dialog, Kit, ScrollBar};
@@ -7,11 +8,12 @@ use crate::app::{App, now_serial};
 use crate::engine::append::{Append, Goes};
 use crate::engine::import::{BYTE_LIMIT, Encoding, Kind, Plan, SEPARATORS};
 use crate::engine::value::grouped;
-use crate::engine::{Calc, Pos, Results, Sheet, Value, col_name};
+use crate::engine::{Calc, Pos, Results, Sheet, Value, col_name, xlsx};
 use crate::grid;
 use crate::store::{Doc, NamedSheet, SheetId};
 use crate::theme::{Theme, font, text_width};
 use crate::ui;
+use crate::workbook::Workbook;
 
 /// How many cells the preview draws at most, in how many rows.
 const SHOWN_CELLS: usize = 1500;
@@ -136,12 +138,13 @@ impl App {
         if matches!(into, Target::Sheet(_)) && !self.may_have_sheets() {
             return;
         }
+        let is_table = matches!(into, Target::Table);
+        let kinds = ["csv", "tsv", "tab", "txt", "xlsx", "xlsm"].into_iter();
+        // An Excel file is a whole table, and not rows or a sheet for one.
+        let kinds = kinds.take(if is_table { 6 } else { 4 });
         let options = rune::FileDialogOptions {
-            title: "Import CSV".into(),
-            filters: vec![(
-                "Tables".into(),
-                vec!["csv".into(), "tsv".into(), "tab".into(), "txt".into()],
-            )],
+            title: if is_table { "Import" } else { "Import CSV" }.into(),
+            filters: vec![("Tables".into(), kinds.map(Into::into).collect())],
             ..Default::default()
         };
         tx.pick_file(options, move |s: &mut Self, picked, tx| match picked {
@@ -174,13 +177,23 @@ impl App {
     fn offer(&mut self, file: &str, into: Target, bytes: Result<Vec<u8>, String>, tx: &mut Tx) {
         self.commit(tx);
         self.popover = None;
-        let state = bytes
-            .map_err(|e| format!("The file couldn’t be read: {e}"))
-            .and_then(|b| Plan::new(&b, self.dates))
-            .and_then(|plan| Ok(Ready::new(plan, target(&self.docs, &into)?.as_ref())));
         let title = match file.rsplit_once('.') {
             Some((stem, _)) if !stem.is_empty() => stem,
             _ => file,
+        };
+        let bytes = bytes.map_err(|e| format!("The file couldn’t be read: {e}"));
+        let state = match bytes {
+            Ok(b) if matches!(into, Target::Table) && xlsx::is_zip(&b) => {
+                match Workbook::new(file, title, &b) {
+                    Ok(workbook) => {
+                        self.workbook = Some(workbook);
+                        return;
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            bytes => (bytes.and_then(|b| Plan::new(&b, self.dates)))
+                .and_then(|plan| Ok(Ready::new(plan, target(&self.docs, &into)?.as_ref()))),
         };
         self.importing = Some(Import {
             file: file.into(),
@@ -289,7 +302,7 @@ impl Ready {
     }
 }
 
-fn counted(n: usize, one: &str, many: &str) -> String {
+pub fn counted(n: usize, one: &str, many: &str) -> String {
     let n_shown = grouped(n as f64, 0);
     format!("{n_shown} {}", if n == 1 { one } else { many })
 }

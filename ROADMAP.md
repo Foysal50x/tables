@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, and templates are done, XLSX interchange is next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, templates, and XLSX import and export are done, small charts are next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -26,7 +26,7 @@ A beautiful, fast, local-first spreadsheet for everyday work. As approachable as
 | Formula engine | [src/engine](src/engine): Calc, Env, Pos and Reference scoped to one sheet | No qualified cross-sheet references |
 | Sync | [src/sync.rs](src/sync.rs): linked-folder .table documents | Format migration and conflicts must be handled carefully |
 | MCP | [src/mcp.rs](src/mcp.rs), [src/agent.rs](src/agent.rs): ten table/cell tools | No sheet IDs or sheet management; no cross-table formulas |
-| Interchange | CSV import/export | No multi-sheet interchange; XLSX is a planned addition. Export writes what cells show, not formulas |
+| Interchange | CSV and XLSX import/export | An XLSX file leaves out highlight rules, filters and limits of cells. CSV export writes what cells show, not formulas |
 | App identity | [src/app.rs](src/app.rs), [src/update.rs](src/update.rs): app ID `app.tables`, updates from upstream's releases | The fork would share the official app's saved tables and agent socket, and offer to replace itself with upstream's app |
 | Unreadable data | [src/store.rs](src/store.rs): a table that does not parse is left out of the list; a deleted one that does not parse is erased | A newer or damaged table must stay on disk and be reported |
 | Undo | [src/app.rs](src/app.rs): whole-sheet snapshots per document, in memory | Lost on quit; renames are not undoable; edits to a table off screen are undone only after opening it |
@@ -171,7 +171,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Freeze rows/columns (done) | Context action; preserve existing header behavior |
 | Validation (done) | Simple dropdown choices and number/date rules in the cell context menu |
 | Templates (done) | Optional New menu with budget, inventory, expense, project and content-planner workbooks |
-| XLSX import/export | Preserve sheets, supported formulas and formats; explicit warnings for unsupported features; test round-trips rather than promise full Excel fidelity. Warn when a file exceeds the app's 702 columns or 100,000 rows; bound unpacked size and reject external links and macros |
+| XLSX import/export (done) | Preserve sheets, supported formulas and formats; explicit warnings for unsupported features; test round-trips rather than promise full Excel fidelity. Warn when a file exceeds the app's 702 columns or 100,000 rows; bound unpacked size, never run macros and never follow links to other files |
 | Small charts | Select a range to make a compact line/bar/column/pie chart; editable data and labels; retain existing sparklines |
 | Merged cells | Lower priority; implement only after sort, clipboard, reference and undo semantics are clear |
 

@@ -28,6 +28,7 @@ use crate::swipe;
 use crate::templates;
 use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
+use crate::workbook;
 
 pub const BAR_H: f32 = 52.0;
 const SIDEBAR_W: f32 = 248.0;
@@ -98,6 +99,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     }
     let mut layer = Vec::new();
     import::dialog(app, &t, &kit, hair, &mut layer);
+    workbook::dialog(app, &t, &kit, &mut layer);
     highlight::dialog(app, &t, &kit, &mut layer);
     clean::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);

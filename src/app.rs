@@ -28,6 +28,7 @@ use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::summarize::Summarizing;
 use crate::swipe::Swipe;
 use crate::versions::Viewing;
+use crate::workbook::Workbook;
 
 /// This fork's own, so it never shares saved tables with the official app, `app.tables`.
 pub const APP_ID: &str = "io.github.foysal50x.tables";
@@ -114,6 +115,7 @@ pub struct App {
     pub checking: Checking,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
+    pub workbook: Option<Workbook>,
     /// A highlight rule being made or changed, and the text it looks for.
     pub highlighting: Option<Highlighting>,
     pub rule_text: TextEdit,
@@ -226,6 +228,7 @@ impl App {
             hidden: Hidden::default(),
             entered: None,
             importing: None,
+            workbook: None,
             highlighting: None,
             cleaning: None,
             summarizing: None,

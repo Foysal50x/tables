@@ -11,6 +11,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Limit what cells hold to a list of choices, or to numbers or dates in a range. A cell with a list shows it as you type.
 - Filters by value, text, number or date. Copying, filling and clearing leave hidden rows alone, and formulas still count them.
 - CSV import with a preview: codes keep their zeros, dates are read in one order, and nothing runs as a formula. A later file’s rows can be added to a sheet, without the ones already there. CSV export.
+- Excel files, in and out, with every sheet and its formulas, number formats, colors and column widths. What a file or a table can’t hold is listed.
 - Highlight rules that fill cells or whole rows: above, below, contains, duplicates and overdue. A limit can be another column, such as a budget.
 - Clean Up: trim extra spaces, remove repeated rows and split a column, each with a count and a preview.
 - Summarize: totals, averages or counts by category, on a sheet of ordinary formulas that follow the rows.

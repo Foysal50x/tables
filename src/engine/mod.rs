@@ -17,6 +17,7 @@ pub mod sheet;
 pub mod summarize;
 pub mod tailwind;
 pub mod value;
+pub mod xlsx;
 
 #[cfg(test)]
 mod tests;

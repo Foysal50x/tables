@@ -357,11 +357,10 @@ fn a_very_long_chain_of_formulas_computes() {
     s.enter(Pos::new(1, 0), "=A20000");
     assert_eq!(calc(&s).value(Pos::new(1, 0)), Value::Num(20_000.0));
     let nested = format!("={}1{}", "(".repeat(5000), ")".repeat(5000));
-    assert_eq!(
-        show(&nested),
-        "#ERROR!",
-        "absurd nesting is refused, not a crash"
-    );
+    let percents = format!("=1{}", "%".repeat(200_000));
+    for absurd in [nested, percents] {
+        assert_eq!(show(&absurd), "#ERROR!", "it is refused, not a crash");
+    }
 }
 
 #[test]

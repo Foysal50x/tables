@@ -1012,6 +1012,7 @@ version = "0.2.0"
 dependencies = [
  "js-sys",
  "rune",
+ "rune-deflate",
  "rune-kit",
  "serde",
  "serde_json",

@@ -39,6 +39,7 @@ mod ui_tests;
 #[cfg(unix)]
 mod update;
 mod versions;
+mod workbook;
 
 use app::App;
 use rune::{AppSpec, Titlebar, Tx};
@@ -112,6 +113,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "import-sheet"),
         item!("File", "import-rows"),
         item!("File", "export"),
+        item!("File", "export-excel"),
         #[cfg(target_os = "macos")]
         item!("File", "export-pdf"),
         #[cfg(target_os = "macos")]

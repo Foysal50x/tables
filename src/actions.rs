@@ -26,6 +26,7 @@ const READING: &[&str] = &[
     "copy",
     "copy-csv",
     "export",
+    "export-excel",
     "export-pdf",
     "print",
     "select-all",
@@ -209,6 +210,7 @@ impl App {
 
     fn has_dialog(&self) -> bool {
         self.importing.is_some()
+            || self.workbook.is_some()
             || self.highlighting.is_some()
             || self.cleaning.is_some()
             || self.summarizing.is_some()
@@ -370,6 +372,7 @@ impl App {
             "import" | "import-sheet" | "import-rows" => self.import(id, tx),
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
+            "export-excel" => self.export_excel(tx),
             #[cfg(target_os = "macos")]
             "export-pdf" => self.export_pdf(tx),
             #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
@@ -853,11 +856,17 @@ impl App {
 
     /// What a file made from the sheet is called, without its ending.
     pub fn file_name(&self) -> String {
-        let title = &self.doc().title;
-        let mut name = if title.is_empty() { "Untitled" } else { title }.to_string();
+        let mut name = self.table_file_name();
         if self.doc().sheets.len() > 1 {
             name = format!("{name} - {}", self.doc().sheet().name);
         }
+        name.replace(['/', ':'], "-")
+    }
+
+    /// The same for a file of all the table's sheets.
+    pub fn table_file_name(&self) -> String {
+        let title = &self.doc().title;
+        let name = if title.is_empty() { "Untitled" } else { title };
         name.replace(['/', ':'], "-")
     }
 
@@ -1046,11 +1055,12 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("summarize", "Summarize…"))
         .separator();
     let m = m
-        .item(PopupItem::new("import", "Import CSV…"))
+        .item(PopupItem::new("import", "Import…"))
         .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"))
         .item(PopupItem::new("import-rows", "Add CSV Rows to Sheet…"));
     #[cfg(not(target_arch = "wasm32"))]
     let m = m.item(PopupItem::new("export", "Export CSV…"));
+    let m = m.item(PopupItem::new("export-excel", "Export Excel…"));
     #[cfg(target_os = "macos")]
     let m = m.item(PopupItem::new("export-pdf", "Export PDF…"));
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
