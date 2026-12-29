@@ -160,6 +160,12 @@ impl App {
         self.doc().has_filters() || self.may_need_newer("told.filters", "tables with filters")
     }
 
+    /// The same for the form that has frozen rows and columns.
+    pub fn may_have_frozen(&mut self) -> bool {
+        self.doc().has_frozen()
+            || self.may_need_newer("told.frozen", "tables with frozen rows or columns")
+    }
+
     /// `told` is set once the person has agreed to a folder holding such tables.
     fn may_need_newer(&mut self, told: &str, what: &str) -> bool {
         #[cfg(not(target_arch = "wasm32"))]

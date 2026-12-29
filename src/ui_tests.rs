@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 12] = [
+const UNREADABLE: [&str; 13] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1021,6 +1021,7 @@ const UNREADABLE: [&str; 12] = [
     include_str!("../fixtures/unreadable/newer-rule.table"),
     include_str!("../fixtures/unreadable/filters-in-version-3.table"),
     include_str!("../fixtures/unreadable/two-filters-on-a-column.table"),
+    include_str!("../fixtures/unreadable/frozen-in-version-4.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -3457,5 +3458,94 @@ mod filters {
         assert!(!w.rt.state.filtering.open);
         assert_eq!(w.selected(), "A3");
         assert_eq!(w.rt.state.hidden.counts(), (2, 5));
+    }
+}
+
+mod freezing {
+    use super::*;
+    use crate::engine::refs::Gone;
+    use crate::engine::sheet::Frozen;
+    use crate::engine::{Sheet, Splice};
+
+    /// Rows 1 and 2 and column A are frozen, and the rest is scrolled well away.
+    fn scrolled() -> Window {
+        let mut w = Window::blank();
+        w.keys("one\n");
+        w.rt.state.select(Pos::new(0, 1), Pos::new(0, 1));
+        for command in ["freeze-rows", "freeze-cols"] {
+            w.rt.update(|app, tx| {
+                app.command(command, tx);
+            });
+        }
+        w.frames(2);
+        w.rt.state.select(Pos::new(20, 150), Pos::new(20, 150));
+        w.rt.update(|app, tx| crate::grid::reveal(app, Pos::new(20, 150), tx));
+        w.frames(3);
+        assert!(w.rt.state.scroll.get().iter().all(|at| *at > 500.0));
+        w
+    }
+
+    /// The middle of the cell this many columns and rows from the grid's corner as drawn.
+    fn drawn(w: &Window, col: u32, row: u32) -> (f32, f32) {
+        let [x, y, ..] = w.rt.state.viewport;
+        (
+            x + crate::grid::GUTTER + (col as f32 + 0.5) * 104.0,
+            y + crate::grid::HEAD_H + (row as f32 + 0.5) * crate::grid::ROW_H,
+        )
+    }
+
+    #[test]
+    fn presses_reach_the_frozen_cells_and_leave_the_rest_scrolled() {
+        let mut w = scrolled();
+        let at = w.rt.state.scroll.get();
+        for (col, row, name) in [(0, 0, "A1"), (0, 1, "A2")] {
+            let p = drawn(&w, col, row);
+            w.drag(p, p);
+            assert_eq!(w.selected(), name);
+        }
+        // Beside and below them are cells of the part that scrolled.
+        let p = drawn(&w, 3, 1);
+        w.drag(p, p);
+        let active = w.rt.state.sel().active;
+        assert!(active.col > 3 && active.row == 1, "{active}");
+        let p = drawn(&w, 0, 4);
+        w.drag(p, p);
+        let active = w.rt.state.sel().active;
+        assert!(active.col == 0 && active.row > 100, "{active}");
+        assert_eq!(w.rt.state.scroll.get(), at);
+        // Typing there doesn't scroll sideways either.
+        w.keys("far\n");
+        assert_eq!(w.rt.state.scroll.get()[0], at[0]);
+    }
+
+    #[test]
+    fn no_more_is_frozen_than_leaves_room_to_scroll() {
+        let mut w = scrolled();
+        w.rt.set_viewport((600.0, 200.0), 2.0);
+        w.frames(3);
+        assert!(crate::grid::strip_height(&w.rt.state) < 100.0);
+        assert!(!crate::grid::fits(
+            &w.rt.state,
+            Frozen { cols: 0, rows: 90 }
+        ));
+    }
+
+    #[test]
+    fn frozen_rows_follow_edits_and_are_saved_in_a_form_of_their_own() {
+        let mut s = Sheet::default();
+        let edit = |cols, at, count| Splice { cols, at, count };
+        s.frozen = Frozen { cols: 2, rows: 3 };
+        s.splice(edit(false, 1, 2));
+        s.splice(edit(false, 5, 1));
+        assert_eq!(s.frozen, Frozen { cols: 2, rows: 5 });
+        s.splice(edit(false, 4, -3));
+        s.splice(edit(true, 0, -1));
+        assert_eq!(s.frozen, Frozen { cols: 1, rows: 4 });
+        s.remove_rows(&Gone::new(&[0, 2, 3, 4, 9]));
+        assert_eq!(s.frozen.rows, 1);
+
+        let written = include_str!("../fixtures/v5/trip.table");
+        let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        assert_eq!(store::Saved::of(&doc).json(), written);
     }
 }

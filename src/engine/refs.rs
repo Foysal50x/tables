@@ -435,6 +435,19 @@ impl Splice {
         Some((i64::from(i) + self.count) as u32)
     }
 
+    /// How many the first `n` become. Those inserted among them count, and those after don't.
+    pub fn kept(&self, n: u32) -> u32 {
+        if self.count >= 0 {
+            return if self.at < n {
+                n + self.count as u32
+            } else {
+                n
+            };
+        }
+        let end = i64::from(self.at) - self.count;
+        n - (i64::from(n).min(end) - i64::from(n.min(self.at))) as u32
+    }
+
     pub fn moved_pos(&self, p: Pos) -> Option<Pos> {
         if self.cols {
             Some(Pos::new(self.moved(p.col)?, p.row))
@@ -475,6 +488,14 @@ impl Gone {
 
     pub fn count(&self) -> u32 {
         self.0.last().map_or(0, |r| r.total)
+    }
+
+    /// How many of the first `n` rows are left.
+    pub fn kept(&self, n: u32) -> u32 {
+        match self.find(n) {
+            Ok(run) => run.start - (run.total - (run.end - run.start)),
+            Err(before) => n - before,
+        }
     }
 
     /// The run a row is in, or how many rows before it are removed.

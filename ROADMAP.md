@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, and filters are done, freezing rows and columns is next.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, and freezing rows and columns are done, validation is next.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -168,7 +168,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Workbook search (done) | Extend existing search, which reads only what was typed, to shown values on every sheet, and jump to the result |
 | Command palette (done) | Shift-Command-P searches every command by name; Phase 4's Ask command builds on it |
 | Filters (done) | Header menu with value/text/number/date filters and clear indicators; hide rows non-destructively. Copy, fill, clear and selection totals skip hidden rows; formulas still count them; sorting keeps the filter |
-| Freeze rows/columns | Context action; preserve existing header behavior |
+| Freeze rows/columns (done) | Context action; preserve existing header behavior |
 | Validation | Simple dropdown choices and number/date rules in the cell context menu |
 | Templates | Optional New menu with budget, inventory, expense, project and content-planner workbooks |
 | XLSX import/export | Preserve sheets, supported formulas and formats; explicit warnings for unsupported features; test round-trips rather than promise full Excel fidelity. Warn when a file exceeds the app's 702 columns or 100,000 rows; bound unpacked size and reject external links and macros |

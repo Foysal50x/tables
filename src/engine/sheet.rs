@@ -230,6 +230,24 @@ pub const DEFAULT_COL_WIDTH: f32 = 104.0;
 const START_COLS: u32 = 26;
 const START_ROWS: u32 = 200;
 
+/// How many columns and rows at the start stay in view while the rest scrolls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Frozen {
+    pub cols: u32,
+    pub rows: u32,
+}
+
+impl Frozen {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_sound(&self) -> bool {
+        self.cols <= MAX_COLS && self.rows <= MAX_ROWS
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
@@ -238,6 +256,8 @@ pub struct Sheet {
     filters: Filters,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
+    /// Beside what `header` keeps in view. These are sorted like any others.
+    pub frozen: Frozen,
     cols: u32,
     rows: u32,
 }
@@ -246,6 +266,7 @@ impl PartialEq for Sheet {
     /// Copies share their cells until one changes, so most comparisons read none of them.
     fn eq(&self, other: &Self) -> bool {
         (self.header, self.cols, self.rows) == (other.header, other.cols, other.rows)
+            && self.frozen == other.frozen
             && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
             && (Rc::ptr_eq(&self.rules, &other.rules) || self.rules == other.rules)
             && (Rc::ptr_eq(&self.filters, &other.filters) || self.filters == other.filters)
@@ -261,6 +282,7 @@ impl Default for Sheet {
             rules: Rc::default(),
             filters: Rc::default(),
             header: false,
+            frozen: Frozen::default(),
             cols: START_COLS,
             rows: START_ROWS,
         }
@@ -505,8 +527,10 @@ impl Sheet {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
         if edit.cols {
+            self.frozen.cols = edit.kept(self.frozen.cols).min(MAX_COLS);
             self.cols = resize(self.cols, START_COLS, MAX_COLS);
         } else {
+            self.frozen.rows = edit.kept(self.frozen.rows).min(MAX_ROWS);
             self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
         }
         self.grow();
@@ -533,6 +557,7 @@ impl Sheet {
             let rules = self.rules.iter().cloned();
             self.rules = Rc::new(rules.filter_map(|r| r.without(gone)).collect());
         }
+        self.frozen.rows = gone.kept(self.frozen.rows);
         self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);
         self.grow();
     }
