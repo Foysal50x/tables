@@ -44,8 +44,9 @@ pub fn instructions() -> String {
          in a long table call find_cells, and to add to the end of a list call append_rows; \
          neither needs the table read first. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
-         inside its cell; there are no other charts, merged cells, or formulas that read other \
-         tables. Functions: {}.",
+         inside its cell; there are no other charts, or formulas that read other tables. read_table \
+         lists merged cells as `merged`: the top left one holds what they show, and writing into \
+         another takes them apart. Functions: {}.",
         names.join(", ")
     )
 }
@@ -675,6 +676,13 @@ fn read(app: &App, a: Read) -> Reply {
         out["range"] = json!(r.to_string());
         out["rows"] = json!(rows);
         out["inputs"] = Json::Object(inputs);
+        let merged: Vec<String> = (sheet.merges().iter())
+            .filter(|m| m.range.meets(&r))
+            .map(|m| m.range.to_string())
+            .collect();
+        if !merged.is_empty() {
+            out["merged"] = json!(merged);
+        }
         if a.styles {
             out["styles"] = Json::Object(styles);
         }
@@ -1019,6 +1027,12 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
         None => sheet.sort_region(Pos::new(col, u32::from(sheet.header))),
     };
     let region = region.ok_or("There aren’t two filled rows there to sort.")?;
+    if let Some(m) = sheet.merges().iter().find(|m| m.range.meets(&region)) {
+        return Err(format!(
+            "{} is merged, so {region} can’t be sorted. Give a range without it.",
+            m.range
+        ));
+    }
     let values = with_results(app, i, k, |_, calc| calc.on(k).values().clone());
     let (id, on) = ids(app, i, k);
     let name = app.docs[i].sheets[k].name.clone();

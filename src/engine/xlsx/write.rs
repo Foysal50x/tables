@@ -193,7 +193,15 @@ impl Writer<'_, '_> {
         if row.is_some() {
             out.push_str("</row>");
         }
-        out.push_str("</sheetData></worksheet>");
+        out.push_str("</sheetData>");
+        if !sheet.merges().is_empty() {
+            let _ = write!(out, "<mergeCells count=\"{}\">", sheet.merges().len());
+            for m in sheet.merges() {
+                let _ = write!(out, "<mergeCell ref=\"{}\"/>", m.range);
+            }
+            out.push_str("</mergeCells>");
+        }
+        out.push_str("</worksheet>");
         self.notes.add("Highlight rules", sheet.rules().len());
         self.notes.add(
             "Filters, so all rows are in the file",

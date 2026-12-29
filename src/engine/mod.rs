@@ -11,6 +11,7 @@ pub mod filter;
 pub mod functions;
 pub mod highlight;
 pub mod import;
+pub mod merge;
 pub mod parse;
 pub mod paste;
 pub mod refs;

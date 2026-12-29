@@ -65,6 +65,8 @@ const ALL: &[Named] = &[
     ("more-decimals", "More Decimals", ""),
     ("fewer-decimals", "Fewer Decimals", ""),
     ("highlight", "Highlight Cells…", ""),
+    ("merge", "Merge Cells", ""),
+    ("unmerge", "Unmerge Cells", ""),
     ("row-above", "Insert Row Above", ""),
     ("row-below", "Insert Row Below", ""),
     ("col-left", "Insert Column Before", ""),

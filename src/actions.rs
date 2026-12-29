@@ -5,6 +5,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use crate::app::{App, Clip, Paste, Popover};
 use crate::edit::Place;
 use crate::engine::filter::Hidden;
+use crate::engine::merge::MERGE_LIMIT;
 use crate::engine::refs::Gone;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS};
 use crate::engine::sheet::Frozen;
@@ -161,7 +162,7 @@ impl App {
             ((self.viewport[3] - grid::strip_height(self)) / grid::ROW_H).max(2.0) as i32 - 1;
         match &ev.key {
             Key::Text(t) if t == " " && !cmd && !ev.mods.ctrl && self.is_checkbox() => {
-                self.toggle(self.sel().rect(), tx);
+                self.toggle(self.selected(), tx);
             }
             Key::Text(t) if !cmd && !ev.mods.ctrl && !t.chars().any(char::is_control) => {
                 self.begin_edit(Place::Cell, Some(t), tx);
@@ -279,7 +280,7 @@ impl App {
             }
             _ => self.commit(tx),
         }
-        let r = self.sel().rect();
+        let r = self.selected();
         let rows = |at, count| Splice {
             cols: false,
             at,
@@ -312,6 +313,8 @@ impl App {
                 let parts = self.in_view(r);
                 self.change(tx, |s| parts.iter().for_each(|r| s.clear(*r)));
             }
+            "merge" => self.merge(tx),
+            "unmerge" => self.change(tx, |s| s.unmerge(r)),
             "clear-style" => self.restyle(tx, |st| *st = Style::default()),
             "select-all" => {
                 let last = Pos::new(self.sheet().cols() - 1, self.sheet().rows() - 1);
@@ -436,13 +439,13 @@ impl App {
     }
 
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
-        let parts = self.in_view(self.sel().rect());
+        let parts = self.in_view(self.selected());
         self.change(tx, |s| parts.iter().for_each(|r| s.restyle(*r, &f)));
     }
 
     /// Keeps everything up to the selection's last row or column in view.
     fn freeze(&mut self, cols: bool, tx: &mut Tx) {
-        let last = self.sel().rect().max;
+        let last = self.selected().max;
         let mut frozen = self.sheet().frozen;
         if cols {
             frozen.cols = last.col + 1;
@@ -467,6 +470,50 @@ impl App {
             format!("Rows up to {} stay in view.", last.row + 1)
         };
         tx.announce(said, rune::LiveRegion::Polite);
+    }
+
+    /// Makes one cell of those selected.
+    fn merge(&mut self, tx: &mut Tx) {
+        let sheet = self.sheet();
+        let r = sheet.whole(sheet.trim(self.selected()));
+        if r.is_single() {
+            tx.announce("Select the cells to merge.", rune::LiveRegion::Polite);
+            return;
+        }
+        if self.hidden.meets(r) {
+            ui::tell(
+                "Some of these rows are hidden by a filter.",
+                "What they hold would be lost. Clear the filters first.",
+            );
+            return;
+        }
+        if sheet.merges().len() >= MERGE_LIMIT && !sheet.has_merges(r) {
+            ui::tell(
+                "This sheet can’t have more merged cells.",
+                &format!("It has {MERGE_LIMIT} already, which is the most."),
+            );
+            return;
+        }
+        let filled = r.iter().filter(|p| !sheet.input(*p).is_empty());
+        let lost = filled.count().saturating_sub(1);
+        if lost > 0 {
+            let cells = if lost == 1 {
+                "what 1 other cell holds".into()
+            } else {
+                format!("what {lost} other cells hold")
+            };
+            let sure = ui::ask(
+                "Merging keeps only the first of these cells.",
+                &format!("It removes {cells}. Undo brings it back."),
+                "Merge",
+            );
+            if !sure {
+                return;
+            }
+        }
+        if self.may_have_merges() {
+            self.change(tx, |s| s.merge(r));
+        }
     }
 
     /// The parts of a selection that filters leave in view. What is done to it stays off the rest.
@@ -521,6 +568,13 @@ impl App {
             self.sheet().sort_region(Pos::new(col, sel.active.row))
         };
         if let Some(region) = region {
+            if self.sheet().merges().iter().any(|m| m.range.meets(&region)) {
+                ui::tell(
+                    "Some of the rows to sort have merged cells.",
+                    "Unmerge them, or select only the rows to sort.",
+                );
+                return;
+            }
             let values = self.calc().values().clone();
             let name = self.doc().sheet().name.clone();
             self.change(tx, |s| s.sort(&name, region, col, descending, &values));
@@ -530,7 +584,7 @@ impl App {
     /// Copies the selection's first row or column over the rest of it, or into a single cell from
     /// its neighbour.
     fn fill_edge(&mut self, down: bool, tx: &mut Tx) {
-        let r = self.sel().rect();
+        let r = self.selected();
         let (src, dst) = if down {
             let place = self.hidden.place(r.min.row);
             let above = u32::from(r.rows() == 1);
@@ -553,7 +607,7 @@ impl App {
     /// Totals the selection beneath it, or starts a total of the numbers above the active cell.
     fn total(&mut self, id: &str, tx: &mut Tx) {
         let name = id.to_uppercase();
-        let r = self.sheet().trim(self.sel().rect());
+        let r = self.sheet().trim(self.selected());
         let numbers = self.calc().summary(r, &Hidden::default()).numbers;
         if !r.is_single() && numbers > 0 {
             let row = r.max.row + 1;
@@ -601,7 +655,7 @@ impl App {
     }
 
     fn copy(&mut self, cut: bool, tx: &mut Tx) {
-        let rect = self.sheet().trim(self.sel().rect());
+        let rect = self.sheet().trim(self.selected());
         if cut && self.hidden.meets(rect) {
             ui::tell(
                 "Some of these rows are hidden by a filter.",
@@ -632,6 +686,14 @@ impl App {
                 })
             })
             .collect();
+        // Rows copied from between hidden ones come closer together than they were.
+        let merges = if self.hidden.meets(rect) {
+            Vec::new()
+        } else {
+            (self.sheet().merges().iter().map(|m| m.range))
+                .filter(|m| rect.holds(m))
+                .collect()
+        };
         tx.copy(text.clone());
         self.clip = Some(Clip {
             text,
@@ -643,6 +705,7 @@ impl App {
             },
             sheet: self.doc().sheet().id,
             rect,
+            merges,
             cells,
             values,
             rows: in_view,
@@ -665,7 +728,13 @@ impl App {
             return;
         }
         self.commit(tx);
-        let at = self.sel().rect();
+        let at = self.selected();
+        // One merged cell takes what a single cell would.
+        let at = if self.sel().rect().is_single() {
+            Rect::cell(at.min)
+        } else {
+            at
+        };
         // Line endings may come back changed from the system clipboard.
         let same = |a: &str, b: &str| {
             a.replace("\r\n", "\n").trim_end_matches('\n') == b.trim_end_matches('\n')
@@ -702,10 +771,20 @@ impl App {
                 self.clip = Some(c);
                 return;
             }
+            let merges = if how == Paste::All
+                && !c.merges.is_empty()
+                && !self.hidden.meets(dst)
+                && self.may_have_merges()
+            {
+                c.merges
+            } else {
+                Vec::new()
+            };
             let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
             let (from, to) = (self.doc().position(c.sheet), self.doc().active());
             self.edit_at(self.open, self.doc().sheet().id, tx, |doc| {
                 if let Some(from) = from.filter(|_| cut) {
+                    doc.sheets[from].grid.unmerge(src);
                     for p in src.iter() {
                         doc.sheets[from].grid.put(p, Cell::default());
                     }
@@ -717,6 +796,9 @@ impl App {
                     i64::from(dst.min.row) - i64::from(src.min.row),
                 );
                 let s = &mut doc.sheets[to].grid;
+                if how == Paste::All {
+                    s.unmerge(dst);
+                }
                 let places = (rows.iter().enumerate())
                     .flat_map(|(k, row)| (dst.min.col..=dst.max.col).map(move |c| (k, c, *row)));
                 for (k, col, row) in places {
@@ -743,6 +825,20 @@ impl App {
                         };
                     }
                     s.put(p, cell);
+                }
+                let tiles = (dst.min.row..=dst.max.row)
+                    .step_by(h as usize)
+                    .flat_map(|row| {
+                        (dst.min.col..=dst.max.col)
+                            .step_by(w as usize)
+                            .map(move |c| (c, row))
+                    });
+                for (col, row) in tiles.filter(|_| !merges.is_empty()) {
+                    let on =
+                        |p: Pos| Pos::new(p.col - src.min.col + col, p.row - src.min.row + row);
+                    for m in &merges {
+                        s.merge(Rect::new(on(m.min), on(m.max)));
+                    }
                 }
             });
             dst
@@ -792,8 +888,10 @@ impl App {
             let parts = self.hidden.parts(dst);
             self.change(tx, |s| {
                 if single {
-                    let places = parts.iter().flat_map(Rect::iter);
-                    places.for_each(|p| enter(s, p, &rows[0][0]));
+                    let places: Vec<Pos> = (parts.iter().flat_map(Rect::iter))
+                        .filter(|p| !s.is_covered(*p))
+                        .collect();
+                    places.into_iter().for_each(|p| enter(s, p, &rows[0][0]));
                     return;
                 }
                 for (r, row) in onto.iter().zip(&rows) {
@@ -923,7 +1021,7 @@ fn add(menu: PopupMenu, items: &[(&str, &str)]) -> PopupMenu {
 /// Adds the sort commands, which ask for the column when several are selected.
 fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
     let sheet = app.sheet();
-    let r = sheet.trim(app.sel().rect());
+    let r = sheet.trim(app.selected());
     let ways = [
         ("sort-up", "Sort Ascending"),
         ("sort-down", "Sort Descending"),
@@ -948,7 +1046,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
     if app.viewing.is_some() {
         return add(PopupMenu::new(), &[("copy", "Copy")]);
     }
-    let r = app.sel().rect();
+    let r = app.selected();
     let count = app.hidden.within((r.min.row, r.max.row + 1)).count();
     let rows = if count == 1 {
         "Delete Row".into()
@@ -996,6 +1094,11 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("chart", "Add Chart…"),
         ],
     );
+    let m = if app.sheet().has_merges(r) {
+        m.item(PopupItem::new("unmerge", "Unmerge Cells"))
+    } else {
+        m.item(PopupItem::new("merge", "Merge Cells").enabled(!r.is_single()))
+    };
     add(
         m.submenu("Freeze", freeze),
         &[

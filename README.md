@@ -8,6 +8,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Find and replace, sorting, filling, and undo.
 - Freeze rows and columns, so they stay in view while the rest scrolls.
 - Small charts: columns, bars, lines and pies of the cells you select, which follow every change.
+- Merged cells, for titles and groups. What would be out of sight in one takes it apart instead.
 - New tables from templates: budget, expenses, inventory, project and content planner.
 - Limit what cells hold to a list of choices, or to numbers or dates in a range. A cell with a list shows it as you type.
 - Filters by value, text, number or date. Copying, filling and clearing leave hidden rows alone, and formulas still count them.

@@ -16,6 +16,7 @@ use crate::engine::chart::{CHART_LIMIT, Chart};
 use crate::engine::check::{CHECK_LIMIT, Check};
 use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
+use crate::engine::merge::{self, Merge};
 use crate::engine::refs::Gone;
 use crate::engine::sheet::Frozen;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
@@ -46,6 +47,7 @@ fn is_plain(s: &SavedSheet) -> bool {
         && s.frozen.is_none()
         && s.checks.is_empty()
         && s.charts.is_empty()
+        && s.merges.is_empty()
 }
 
 /// One sheet of a workbook, and how it's being looked at.
@@ -215,10 +217,16 @@ impl Doc {
             || self.has_filters()
             || self.has_frozen()
             || self.has_checks()
-            || self.has_charts())
+            || self.has_charts()
+            || self.has_merges())
     }
 
-    /// Whether any sheet has charts, which takes the newest form.
+    /// Whether any sheet has merged cells, which takes the newest form.
+    pub fn has_merges(&self) -> bool {
+        self.sheets.iter().any(|s| !s.grid.merges().is_empty())
+    }
+
+    /// Whether any sheet has charts, which takes a newer form.
     pub fn has_charts(&self) -> bool {
         self.sheets.iter().any(|s| !s.grid.charts().is_empty())
     }
@@ -427,6 +435,8 @@ struct SavedSheet {
     checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     charts: Vec<Chart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    merges: Vec<Merge>,
 }
 
 /// The form with a single sheet. A field it doesn't know means a newer version wrote it, and
@@ -461,6 +471,8 @@ const WITH_FROZEN: u32 = 5;
 const WITH_CHECKS: u32 = 6;
 /// The same with charts.
 const WITH_CHARTS: u32 = 7;
+/// The same with merged cells.
+const WITH_MERGES: u32 = 8;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -500,6 +512,7 @@ impl Saved {
             frozen: s.grid.frozen,
             checks: s.grid.checks().to_vec(),
             charts: s.grid.charts().to_vec(),
+            merges: s.grid.merges().to_vec(),
         };
         Self {
             title: doc.title.clone(),
@@ -524,18 +537,20 @@ impl Saved {
                     frozen: Frozen::default(),
                     checks: Vec::new(),
                     charts: Vec::new(),
+                    merges: Vec::new(),
                 }],
             });
         }
         let s: Several = serde_json::from_str(json).ok()?;
         let ids: BTreeSet<SheetId> = s.sheets.iter().map(|s| s.id).collect();
         let names: BTreeSet<String> = s.sheets.iter().map(|s| s.name.to_lowercase()).collect();
-        let sound = (VERSION..=WITH_CHARTS).contains(&s.version)
+        let sound = (VERSION..=WITH_MERGES).contains(&s.version)
             && (s.version >= WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
             && (s.version >= WITH_FILTERS || s.sheets.iter().all(|s| s.filters.is_empty()))
             && (s.version >= WITH_FROZEN || s.sheets.iter().all(|s| s.frozen.is_none()))
             && (s.version >= WITH_CHECKS || s.sheets.iter().all(|s| s.checks.is_empty()))
             && (s.version >= WITH_CHARTS || s.sheets.iter().all(|s| s.charts.is_empty()))
+            && (s.version >= WITH_MERGES || s.sheets.iter().all(|s| s.merges.is_empty()))
             && (s.sheets.iter()).all(|s| are_sound(&s.filters) && s.frozen.is_sound())
             && (s.sheets.iter())
                 .all(|s| s.rules.len() <= RULE_LIMIT && s.rules.iter().all(Rule::is_sound))
@@ -543,6 +558,7 @@ impl Saved {
                 .all(|s| s.checks.len() <= CHECK_LIMIT && s.checks.iter().all(Check::is_sound))
             && (s.sheets.iter())
                 .all(|s| s.charts.len() <= CHART_LIMIT && s.charts.iter().all(Chart::is_sound))
+            && s.sheets.iter().all(|s| merge::are_sound(&s.merges))
             && !s.sheets.is_empty()
             && ids.len() == s.sheets.len()
             && names.len() == s.sheets.len()
@@ -562,7 +578,9 @@ impl Saved {
     /// Versions from before there were rules, filters, frozen rows or checks refuse the form that has
     /// them, rather than drop them.
     fn version(&self) -> u32 {
-        if self.sheets.iter().any(|s| !s.charts.is_empty()) {
+        if self.sheets.iter().any(|s| !s.merges.is_empty()) {
+            WITH_MERGES
+        } else if self.sheets.iter().any(|s| !s.charts.is_empty()) {
             WITH_CHARTS
         } else if self.sheets.iter().any(|s| !s.checks.is_empty()) {
             WITH_CHECKS
@@ -645,6 +663,7 @@ impl Saved {
                         },
                     );
                 }
+                grid.set_merges(s.merges);
                 NamedSheet::new(s.id, s.name, grid)
             })
             .collect()

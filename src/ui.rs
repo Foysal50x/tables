@@ -1136,13 +1136,12 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
 }
 
 fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
-    let sel = app.sel();
-    let r = sel.rect();
+    let (sel, r) = (app.sel(), app.selected());
     let sheet = app.sheet();
     // The formula being typed is for this cell, even with another sheet on screen.
     let name = if let Some(e) = &app.editing {
         e.pos.to_string()
-    } else if r.is_single() {
+    } else if sel.rect().is_single() {
         sel.active.to_string()
     } else if r.rows() == sheet.rows() && r.cols() == sheet.cols() {
         "All".into()
@@ -1251,7 +1250,7 @@ fn panel(t: &Theme) -> El {
 
 /// What the selected numbers come to.
 fn summary(app: &App, t: &Theme) -> Option<El> {
-    let r = app.sel().rect();
+    let r = app.selected();
     if r.is_single() || app.editing.is_some() {
         return None;
     }

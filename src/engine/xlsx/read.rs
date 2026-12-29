@@ -2,8 +2,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use super::super::merge::{MERGE_LIMIT, Merge};
 use super::super::parse;
-use super::super::refs::{MAX_COLS, MAX_ROWS, Pos};
+use super::super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect};
 use super::super::sheet::Frozen;
 use super::super::value::{self, Money};
 use super::super::{Calc, Cell, Format, HAlign, Sheet, Style, Value, date};
@@ -569,6 +570,9 @@ struct Reading {
     widths: Vec<(u32, f32)>,
     /// Empty cells that look like something.
     blanks: Vec<(Pos, Style)>,
+    merges: Vec<Merge>,
+    /// Merges past where a sheet ends, or more than it can have.
+    apart: usize,
     /// Cells past the last column or row a table can have.
     outside: usize,
 }
@@ -649,6 +653,7 @@ impl Job<'_> {
                     }
                 }
                 Event::Start("col") => widths(&xml, &mut r.widths, &mut seen),
+                Event::Start("mergeCell") => merge(&xml, &mut r),
                 Event::Start("pane") => freeze(&xml, &mut r.grid),
                 Event::Start(name) => {
                     if let Some(what) = left_out(name) {
@@ -662,6 +667,12 @@ impl Job<'_> {
         for (p, cell) in r.cells.into_iter().rev() {
             r.grid.put(p, cell);
         }
+        let found = r.merges.len();
+        r.grid.set_merges(r.merges);
+        self.notes.add(
+            "Merged cells, which are apart now",
+            r.apart + found - r.grid.merges().len(),
+        );
         // Looks and widths go no further than what cells hold: whole empty rows and columns can
         // have them.
         let (cols, rows) = r.grid.used();
@@ -949,6 +960,25 @@ fn widths(xml: &Reader, all: &mut Vec<(u32, f32)>, seen: &mut BTreeMap<&'static 
     }
 }
 
+fn merge(xml: &Reader, r: &mut Reading) {
+    let range = xml.attr("ref").and_then(|cells| {
+        let (a, b) = cells.split_once(':')?;
+        let corner = |name: &str| {
+            let (col, row) = place(name)?;
+            let is_in = (1..=MAX_COLS).contains(&col) && (1..=MAX_ROWS).contains(&row);
+            is_in.then(|| Pos::new(col - 1, row - 1))
+        };
+        Some(Rect::new(corner(a)?, corner(b)?))
+    });
+    let is_free = |range: &Rect| {
+        r.merges.len() < MERGE_LIMIT && !r.merges.iter().any(|m| m.range.meets(range))
+    };
+    match range.filter(|range| !range.is_single() && is_free(range)) {
+        Some(range) => r.merges.push(Merge { range }),
+        None => r.apart += 1,
+    }
+}
+
 fn freeze(xml: &Reader, grid: &mut Sheet) {
     if !matches!(xml.attr("state").as_deref(), Some("frozen" | "frozenSplit")) {
         return;
@@ -969,7 +999,6 @@ fn freeze(xml: &Reader, grid: &mut Sheet) {
 /// What a sheet has that a table doesn't, by the name of its element.
 fn left_out(name: &str) -> Option<&'static str> {
     Some(match name {
-        "mergeCell" => "Merged cells, which are apart now",
         "cfRule" => "Rules that color cells",
         "dataValidation" => "Lists and limits of what cells may hold",
         "autoFilter" => "Filters, so all rows are shown",

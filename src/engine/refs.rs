@@ -59,6 +59,19 @@ impl Rect {
             && (self.min.row..=self.max.row).contains(&p.row)
     }
 
+    /// Whether all of another is in it.
+    pub fn holds(&self, other: &Self) -> bool {
+        self.contains(other.min) && self.contains(other.max)
+    }
+
+    /// Whether any cell is in both.
+    pub fn meets(&self, other: &Self) -> bool {
+        self.min.col <= other.max.col
+            && other.min.col <= self.max.col
+            && self.min.row <= other.max.row
+            && other.min.row <= self.max.row
+    }
+
     pub fn is_single(&self) -> bool {
         self.min == self.max
     }

@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is under way, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, templates, XLSX import and export, and small charts are done. Only merged cells are left, last if at all.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is done too, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, templates, XLSX import and export, small charts and merged cells are done. That is all of Phase 3.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -32,7 +32,7 @@ A beautiful, fast, local-first spreadsheet for everyday work. As approachable as
 | Undo | [src/app.rs](src/app.rs): whole-sheet snapshots per document, in memory | Lost on quit; renames are not undoable; edits to a table off screen are undone only after opening it |
 | Regional formats | [src/engine/value.rs](src/engine/value.rs), [src/engine/date.rs](src/engine/date.rs): `$` only, month-first slash dates | Other currencies and day-first dates are misread |
 | CI | [.github/workflows/tests.yml](.github/workflows/tests.yml): `cargo test` on pushes to `main` | Pull requests, formatting, clippy and the browser build are unchecked |
-| Visuals | Cell sparklines and small charts, no merged cells (per agent instructions) | Merged cells last, if at all |
+| Visuals | Cell sparklines, small charts and merged cells | Agents can read merged cells but not make them |
 
 ## Release priorities
 
@@ -173,7 +173,7 @@ Each of these answers a problem in the current app. All work offline and none ne
 | Templates (done) | Optional New menu with budget, inventory, expense, project and content-planner workbooks |
 | XLSX import/export (done) | Preserve sheets, supported formulas and formats; explicit warnings for unsupported features; test round-trips rather than promise full Excel fidelity. Warn when a file exceeds the app's 702 columns or 100,000 rows; bound unpacked size, never run macros and never follow links to other files |
 | Small charts (done) | Select a range to make a compact line/bar/column/pie chart; editable data and labels; retain existing sparklines. An XLSX file leaves them out |
-| Merged cells | Lower priority; implement only after sort, clipboard, reference and undo semantics are clear |
+| Merged cells (done) | Only the top left cell holds anything; a value put in another takes them apart, so nothing is out of sight. They are copied, moved, inserted into and deleted whole, a sort across them is refused, and Excel files keep them |
 
 Within the first table, start with find and replace, regional formats, safe import and version history. Prioritize search, filters and interchange before elaborate charting/formatting. Each feature should ship only if its interaction is simple, accessible and tested. No broad ribbon or new permanent panels.
 
@@ -229,8 +229,8 @@ These go beyond a conventional small spreadsheet. The first four are determinist
 - [x] **M2 — UI:** Compact tabs, keyboard navigation, sheet lifecycle, independent view state and transaction undo; verify accessibility and dark/light modes. The VoiceOver pass on a real Mac is still to do.
 - [x] **M3 — MCP:** Sheet-aware operations, deterministic defaults, old-client compatibility and tests for invalid inputs.
 - [x] **M4 — Formula engine:** Qualified references, dependency/cycle checks and cross-sheet reference maintenance.
-- [ ] **M5a — Everyday gaps:** Find and replace, regional formats, safe import and append, version history; then highlight rules, clean up, paste values, checkboxes, Summarize by, print and the two agent tools.
-- [ ] **M5b — Productivity:** Workbook search, command palette and filters; then freeze panes, validation, templates, XLSX and small charts, individually. Merged cells last, if at all.
+- [x] **M5a — Everyday gaps:** Find and replace, regional formats, safe import and append, version history; then highlight rules, clean up, paste values, checkboxes, Summarize by, print and the two agent tools.
+- [x] **M5b — Productivity:** Workbook search, command palette and filters; then freeze panes, validation, templates, XLSX and small charts, individually. Merged cells last.
 - [ ] **M6 — AI foundation:** Typed operation plans, local validation/dry-run/diff/atomic apply; fake providers, permission boundaries, revision/idempotency tests.
 - [ ] **M7 — Assistant:** Optional formula help, repair and cleanup; evaluate workbook creation and insights after feedback.
 - [ ] **M8 — Forward-looking tools:** Health check first, then change explanations, scenarios and agent review; image to table only after its spike.
