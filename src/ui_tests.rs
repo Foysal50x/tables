@@ -3446,6 +3446,29 @@ mod filters {
     }
 
     #[test]
+    fn a_date_saved_month_first_is_not_turned_round_by_opening_its_filter() {
+        let mut w = Window::blank();
+        w.rt.paste("Paid\n2026-04-20\n2026-05-20");
+        w.frames(2);
+        let between = |from: &str| Keep::Between(from.into(), String::new());
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                s.header = true;
+                s.set_filters(vec![Filter {
+                    col: 0,
+                    keep: between("5/4/2026"),
+                }]);
+            });
+        });
+        w.rt.state.dates = crate::engine::date::Order::Day;
+        select(&mut w, "A3", "A3");
+        run(&mut w, "filter");
+        w.click("filter-save");
+        assert_eq!(w.rt.state.sheet().filters()[0].keep, between("2026-05-04"));
+        assert_eq!(w.rt.state.hidden.counts(), (1, 2));
+    }
+
+    #[test]
     fn a_filter_is_set_up_by_picking_values() {
         let mut w = teas();
         run(&mut w, "clear-filters");
