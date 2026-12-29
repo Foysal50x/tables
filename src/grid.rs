@@ -288,7 +288,7 @@ fn cell_at(app: &App, x: f32, y: f32, from: (bool, bool)) -> Pos {
 
 /// Ends any entry before a press acts on a cell. True when that went back to the sheet the entry
 /// was for: the cell pressed is no longer on screen, and the one now in its place isn't meant.
-fn ends_away(app: &mut App, tx: &mut Tx) -> bool {
+pub fn ends_away(app: &mut App, tx: &mut Tx) -> bool {
     let shown = app.doc().sheet().id;
     app.settle(tx);
     app.doc().sheet().id != shown

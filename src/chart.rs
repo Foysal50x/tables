@@ -40,8 +40,8 @@ pub struct Charting {
     /// The table and sheet it is for, and the revision its cells were chosen in.
     on: (String, SheetId),
     revision: u64,
-    /// The chart it takes the place of.
-    old: Option<Chart>,
+    /// The chart it takes the place of, and which one that is. Two can be the same in all else.
+    old: Option<(usize, Chart)>,
     kind: Kind,
     by_row: bool,
     title: TextEdit,
@@ -52,6 +52,8 @@ pub struct Charting {
 
 /// A chart held by the pointer, which has moved this far.
 pub struct Dragged {
+    at: usize,
+    revision: u64,
     chart: Chart,
     /// Its corner is held, which changes its size.
     is_corner: bool,
@@ -128,7 +130,7 @@ impl App {
             by_row: old.by_row,
             title: TextEdit::new(old.title.clone()),
             cells: TextEdit::new(cells_text(old.range)),
-            old: Some(old),
+            old: Some((i, old)),
             ..Charting::default()
         };
     }
@@ -140,7 +142,7 @@ impl App {
             .ok_or("Type the cells to draw, such as A1:C12, or A:C for whole columns.")?;
         let title = c.title.text.trim().to_string();
         let chart = match &c.old {
-            Some(old) => Chart {
+            Some((_, old)) => Chart {
                 kind: c.kind,
                 by_row: c.by_row,
                 title,
@@ -194,8 +196,7 @@ impl App {
             return;
         }
         let mut charts = self.sheet().charts().to_vec();
-        let old = self.charting.old.as_ref();
-        let place = old.and_then(|old| charts.iter().position(|c| c == old));
+        let place = self.charting.old.as_ref().map(|(i, _)| *i);
         let made = if self.charting.revision != self.doc().revision {
             // An agent or the shared folder may have moved the cells or changed the chart since.
             Err("The table has changed. Close this and open it again.".into())
@@ -259,8 +260,18 @@ impl App {
     }
 }
 
-fn menu(i: usize) -> impl Fn(&mut App, Option<&str>, &mut Tx) {
+/// What a chart's menu does. The table can change while it is open, and then the chart may be
+/// another one.
+fn menu(app: &App, i: usize) -> impl Fn(&mut App, Option<&str>, &mut Tx) + 'static {
+    let on = |s: &App| (s.doc().id.clone(), s.doc().sheet().id, s.doc().revision);
+    let was = on(app);
     move |s, id, tx| match id {
+        Some(_) if on(s) != was => {
+            tx.announce(
+                "The table has changed. Try again.",
+                rune::LiveRegion::Polite,
+            );
+        }
         Some("change") => s.change_chart(i),
         Some("delete") => s.delete_chart(i, tx),
         _ => {}
@@ -280,12 +291,18 @@ fn drag(app: &mut App, d: &mut Drag, tx: &mut Tx, i: usize, is_corner: bool) {
     }
     match d.phase {
         Phase::Down if d.clicks == 2 && !is_corner => {
-            app.settle(tx);
-            app.change_chart(i);
+            if !grid::ends_away(app, tx) {
+                app.change_chart(i);
+            }
         }
         Phase::Down => {
-            app.settle(tx);
+            if grid::ends_away(app, tx) {
+                return;
+            }
+            let revision = app.doc().revision;
             app.charting.drag = app.sheet().charts().get(i).map(|chart| Dragged {
+                at: i,
+                revision,
                 chart: chart.clone(),
                 is_corner,
                 by: [0.0; 2],
@@ -302,14 +319,14 @@ fn drag(app: &mut App, d: &mut Drag, tx: &mut Tx, i: usize, is_corner: bool) {
                 return;
             };
             tx.instant();
-            let mut charts = app.sheet().charts().to_vec();
             // The table may have changed while it was held.
-            let place = charts.iter().position(|c| *c == held.chart);
-            let (Some(k), false) = (place, d.cancelled || held.by == [0.0; 2]) else {
+            let is_other = held.revision != app.doc().revision;
+            if is_other || d.cancelled || held.by == [0.0; 2] {
                 return;
-            };
+            }
             let [x, y, w, h] = held.shown(app);
-            let c = &mut charts[k];
+            let mut charts = app.sheet().charts().to_vec();
+            let c = &mut charts[held.at];
             if is_corner {
                 (c.width, c.height) = (w as u16, h as u16);
             } else {
@@ -406,7 +423,8 @@ pub fn over(app: &App, t: &Theme, from: [f32; 2], to: [f32; 2]) -> Vec<El> {
     let charts = app.sheet().charts().iter().zip(&app.charts).enumerate();
     charts
         .filter_map(|(i, (chart, data))| {
-            let held = app.charting.drag.as_ref().filter(|d| d.chart == *chart);
+            let held = app.charting.drag.as_ref();
+            let held = held.filter(|d| d.at == i && d.chart == *chart);
             let [x, y, w, h] = held.map_or_else(|| frame(app, chart), |d| d.shown(app));
             if held.is_none() && (x > to[0] || y > to[1] || x + w < from[0] || y + h < from[1]) {
                 return None;
@@ -433,8 +451,10 @@ pub fn over(app: &App, t: &Theme, from: [f32; 2], to: [f32; 2]) -> Vec<El> {
                 .min_w(0.0)
                 .size(24.0, 24.0)
                 .child(icon(&icons::MORE, 16.0).color(t.muted))
-                .on_press(move |_: &mut App, tx: &mut Tx| {
-                    tx.popup_menu(menu_items(), &key, menu(i));
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    if !grid::ends_away(s, tx) {
+                        tx.popup_menu(menu_items(), &key, menu(s, i));
+                    }
                 });
             let corner = el()
                 .key(format!("chart-corner-{i}"))
@@ -453,8 +473,10 @@ pub fn over(app: &App, t: &Theme, from: [f32; 2], to: [f32; 2]) -> Vec<El> {
                     .inert(),
                 );
             Some(
-                card.on_secondary_press(move |_: &mut App, at, tx: &mut Tx| {
-                    tx.popup_menu(menu_items(), at, menu(i));
+                card.on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
+                    if !grid::ends_away(s, tx) {
+                        tx.popup_menu(menu_items(), at, menu(s, i));
+                    }
                 })
                 .child(more)
                 .child(corner),

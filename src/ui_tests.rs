@@ -3797,6 +3797,16 @@ mod charts {
                 .collect()
         };
         assert_eq!(at(&s), [(1, 4, 1), (1, 4, 12)]);
+        // It opens again with room for a chart that is far below the cells.
+        let mut far = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        far.sheets[0].grid.splice(Splice {
+            cols: false,
+            at: 5,
+            count: 400,
+        });
+        let again = store::Saved::parse(&store::Saved::of(&far).json()).unwrap();
+        assert!(again.sheets()[0].grid.rows() > 412 + 5);
+
         // The second one's cells go, and with them the chart. The first one's go on to the end.
         s.remove_rows(&Gone::new(&[0, 1]));
         assert_eq!(at(&s), [(1, 4, 0)]);
@@ -3815,6 +3825,11 @@ mod charts {
         let is_area = |item: &crate::print::Item| matches!(item, crate::print::Item::Area { .. });
         assert!(!pages.pages[0].iter().any(is_area));
         assert!(pages.pages[1].iter().any(is_area));
+
+        w.run("select-all");
+        w.run("clear");
+        w.frames(2);
+        assert_eq!(crate::print::lay_out(&w.rt.state).unwrap().pages.len(), 1);
     }
 }
 

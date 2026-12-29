@@ -371,6 +371,7 @@ impl Sheet {
     pub fn set_charts(&mut self, mut charts: Vec<Chart>) {
         charts.truncate(CHART_LIMIT);
         self.charts = Rc::new(charts);
+        self.grow();
     }
 
     /// One past the last column and row that hold anything.
@@ -380,11 +381,23 @@ impl Sheet {
         (cols, rows)
     }
 
-    /// Room to keep going past the last thing entered.
+    /// Room to keep going past the last thing entered, and for the charts, which would otherwise
+    /// be moved to fit.
     fn grow(&mut self) {
         let (cols, rows) = self.used();
         self.cols = self.cols.max(cols + 4).min(MAX_COLS);
         self.rows = self.rows.max(rows + 50).min(MAX_ROWS);
+        for c in self.charts.iter() {
+            // Rows are taller than this.
+            let below = c.row + u32::from(c.height) / 20 + 1;
+            self.rows = self.rows.max(below).min(MAX_ROWS);
+            let (mut end, mut wide) = (c.col, 0.0);
+            while wide < f32::from(c.width) && end < MAX_COLS {
+                wide += self.width(end);
+                end += 1;
+            }
+            self.cols = self.cols.max(end);
+        }
     }
 
     pub fn put(&mut self, p: Pos, cell: Cell) {

@@ -221,16 +221,34 @@ impl Plot {
             return area;
         }
         let room = area.right - area.left - BUTTON;
+        let (aside, apart) = (SWATCH + 5.0, 12.0);
+        let mut widths: Vec<f32> = (series.iter())
+            .map(|s| wide(&s.name).min(110.0).min(room - aside) + 2.0)
+            .collect();
+        // What the axis and the least worth drawing take. Names are cut shorter to leave it.
+        let needs = 6.0 + LINE * 1.5 + 2.0 + 24.0;
+        let fits = ((area.bottom - area.top - needs) / LINE).floor().max(1.0);
+        let mut lines = 1.0;
+        let mut taken = 0.0;
+        for w in &widths {
+            if taken > 0.0 && taken + aside + w > room {
+                (lines, taken) = (lines + 1.0, 0.0);
+            }
+            taken += aside + w + apart;
+        }
+        if lines > fits {
+            let on_line = (series.len() as f32 / fits).ceil();
+            let each = (room - apart * (on_line - 1.0)) / on_line - aside;
+            widths.fill(each.floor().max(0.0));
+        }
         let (mut x, mut y) = (area.left, area.top);
-        for (i, s) in series.iter().enumerate() {
-            let w = wide(&s.name).min(110.0).min(room - SWATCH - 5.0) + 2.0;
-            let whole = SWATCH + 5.0 + w;
-            if x > area.left && x + whole > area.right - BUTTON {
+        for (i, (s, w)) in series.iter().zip(widths).enumerate() {
+            if x > area.left && x + aside + w > area.left + room {
                 (x, y) = (area.left, y + LINE);
             }
             self.swatch(x, y + (LINE - SWATCH) / 2.0, t.series(i));
-            self.text(&s.name, x + SWATCH + 5.0, y, w, HAlign::Left, t);
-            x += whole + 12.0;
+            self.text(&s.name, x + aside, y, w, HAlign::Left, t);
+            x += aside + w + apart;
         }
         area.top = y + LINE + 6.0;
         area
@@ -427,21 +445,14 @@ impl Plot {
         }
         let is_folded = parts.len() > PARTS;
         if is_folded {
-            // The largest keep their order.
-            let mut sizes: Vec<f64> = parts.iter().map(|(_, n)| *n).collect();
-            sizes.sort_by(|a, b| b.total_cmp(a));
-            let least = sizes[PARTS - 2];
-            let mut room = PARTS - 1;
-            let mut rest = 0.0;
-            parts.retain(|(_, n)| {
-                let is_kept = *n >= least && room > 0;
-                if is_kept {
-                    room -= 1;
-                } else {
-                    rest += n;
-                }
-                is_kept
-            });
+            let mut largest: Vec<usize> = (0..parts.len()).collect();
+            largest.sort_by(|a, b| parts[*b].1.total_cmp(&parts[*a].1));
+            largest.truncate(PARTS - 1);
+            // They keep their order.
+            largest.sort_unstable();
+            let kept: Vec<_> = largest.iter().map(|i| parts[*i].clone()).collect();
+            let rest = total - kept.iter().map(|(_, n)| n).sum::<f64>();
+            parts = kept;
             parts.push(("Other".into(), rest));
         }
         let (w, h) = (area.right - area.left, area.bottom - area.top);
@@ -455,7 +466,8 @@ impl Plot {
             ]
         };
         let left = area.left + 2.0 * r + 20.0;
-        let mut y = middle[1] - LINE * 1.25 * parts.len() as f32 / 2.0;
+        let step = (LINE * 1.25).min(h / parts.len() as f32);
+        let mut y = middle[1] - step * parts.len() as f32 / 2.0;
         let mut from = 0.0;
         let mut cuts = Vec::new();
         let is_whole = parts.len() == 1;
@@ -495,7 +507,7 @@ impl Plot {
                 at: [left, y, area.right - left, LINE],
                 says: format!("{label}: {} ({percent}%)", full(*n, series.format)),
             });
-            y += LINE * 1.25;
+            y += step;
         }
         for cut in cuts {
             self.marks
@@ -581,9 +593,13 @@ mod tests {
             data(&[&[Some(1e15), Some(1e15 + 1.0)]]),
             data(&[&many[..]; 6]),
         ];
+        let titled = |kind| Chart {
+            title: "Title".into(),
+            ..chart(kind)
+        };
         for kind in [Kind::Column, Kind::Bar, Kind::Line, Kind::Pie] {
             for data in &cases {
-                let drawn = plot(&chart(kind), data, &theme(false), [200.0, 140.0]);
+                let drawn = plot(&titled(kind), data, &theme(false), [200.0, 140.0]);
                 let is_in =
                     |[x, y]: &[f32; 2]| (-1.0..=201.0).contains(x) && (-1.0..=141.0).contains(y);
                 for mark in &drawn.marks {
@@ -595,5 +611,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_pie_shows_its_largest_parts_wherever_they_are() {
+        let mut data = data(&[&[1.0, 1.0, 1.0, 1.0, 1.0, 10.0, 0.5].map(Some)]);
+        data.labels = ["a", "b", "c", "d", "e", "f", "g"].map(String::from).into();
+        let drawn = plot(&chart(Kind::Pie), &data, &theme(false), [400.0, 240.0]);
+        let says: Vec<&str> = (drawn.spots.iter())
+            .filter_map(|s| s.says.get(..1))
+            .collect();
+        assert_eq!(says, ["a", "b", "c", "d", "f", "O"]);
     }
 }

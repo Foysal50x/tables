@@ -93,7 +93,7 @@ fn runs(widths: &[f32], room: f32) -> Vec<(u32, u32)> {
 pub fn lay_out(app: &App) -> Result<Pages, String> {
     let sheet = app.sheet();
     let (mut cols, rows) = sheet.used();
-    if rows == 0 {
+    if rows == 0 && sheet.charts().is_empty() {
         return Err("There is nothing on this sheet to print.".into());
     }
     let t = theme(false);
@@ -121,7 +121,12 @@ pub fn lay_out(app: &App) -> Result<Pages, String> {
     let room = w - 2.0 * MARGIN;
     let scale = (room / total).clamp(SMALLEST, LARGEST);
     let widths: Vec<f32> = (0..cols).map(|c| sheet.width(c)).collect();
-    let runs = runs(&widths, room / scale);
+    // Without cells there are only the charts.
+    let runs = if rows == 0 {
+        Vec::new()
+    } else {
+        runs(&widths, room / scale)
+    };
     let head = u32::from(sheet.header);
     let fit = ((h - 2.0 * MARGIN - FOOT) / (ROW_H * scale)) as u32 - head;
     let shown: Vec<u32> = app.hidden.within((head, rows)).collect();

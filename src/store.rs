@@ -632,10 +632,10 @@ impl Saved {
                 grid.set_filters(s.filters);
                 grid.frozen = s.frozen;
                 grid.set_checks(s.checks);
-                grid.set_charts(s.charts);
                 for (col, w) in s.widths {
                     grid.set_width(col, w);
                 }
+                grid.set_charts(s.charts);
                 for (col, row, input, style) in s.cells {
                     grid.put(
                         Pos::new(col, row),

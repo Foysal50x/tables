@@ -21,8 +21,8 @@ mod highlight;
 mod import;
 #[cfg(unix)]
 mod mcp;
-#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod plot;
+#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod print;
 mod region;
 mod samples;
