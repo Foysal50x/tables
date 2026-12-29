@@ -330,7 +330,7 @@ fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
 
 /// The block the fill handle would cover with the pointer over `p`: the source grown along
 /// whichever axis the pointer is furthest along.
-fn fill_target(src: Rect, p: Pos) -> Rect {
+fn fill_target(src: Rect, p: Pos, hidden: &Hidden) -> Rect {
     let past = |at: u32, lo: u32, hi: u32| {
         if at < lo {
             lo - at
@@ -338,7 +338,8 @@ fn fill_target(src: Rect, p: Pos) -> Rect {
             at.saturating_sub(hi)
         }
     };
-    let down = past(p.row, src.min.row, src.max.row);
+    let place = |row: u32| hidden.place(row);
+    let down = past(place(p.row), place(src.min.row), place(src.max.row));
     let across = past(p.col, src.min.col, src.max.col);
     if down == 0 && across == 0 {
         src
@@ -364,7 +365,7 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
     match d.phase {
         Phase::Down => app.hold = Some(Hold::Fill(src)),
         Phase::Move => {
-            app.hold = Some(Hold::Fill(fill_target(src, p)));
+            app.hold = Some(Hold::Fill(fill_target(src, p, &app.hidden)));
             follow(app, d, p, tx);
         }
         Phase::Up => {

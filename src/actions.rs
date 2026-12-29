@@ -643,9 +643,9 @@ impl App {
             let rows: Vec<u32> = self.hidden.from(at.min.row).take(tall as usize).collect();
             let last = rows.last().map_or(at.min.row, |row| *row);
             let dst = Rect::new(at.min, Pos::new(at.min.col + wide - 1, last));
-            if c.cut && self.hidden.meets(dst) {
+            if c.cut && (self.hidden.meets(dst) || self.hides_source(&c)) {
                 ui::tell(
-                    "Some of the rows here are hidden by a filter.",
+                    "Some of the rows are hidden by a filter.",
                     "Cells that were cut move together. Clear the filters first.",
                 );
                 self.clip = Some(c);
@@ -725,6 +725,10 @@ impl App {
                     ),
                 )
             };
+            if how == Paste::Turned && !single && self.hidden.meets(dst) {
+                tell_hidden();
+                return;
+            }
             let dates = self.dates;
             let enter = |s: &mut Sheet, p: Pos, input: &str| {
                 if how == Paste::Values && input.starts_with('=') {
@@ -753,6 +757,15 @@ impl App {
         self.select(landed.min, landed.max);
     }
 
+    /// Whether a filter set since cells were cut hides any of them.
+    fn hides_source(&self, c: &Clip) -> bool {
+        let doc = self.doc();
+        let Some(k) = doc.position(c.sheet).filter(|_| c.doc == doc.id) else {
+            return false;
+        };
+        Hidden::new(&doc.sheets[k].grid, self.book.on(k), None).meets(c.rect)
+    }
+
     /// Pastes copied cells with rows as columns. `None` when they don't fit and stay out.
     fn paste_turned(&mut self, c: &Clip, to: Pos, tx: &mut Tx) -> Option<Rect> {
         let (w, h) = (c.rect.cols(), c.rect.rows());
@@ -761,10 +774,7 @@ impl App {
         }
         let dst = Rect::new(to, Pos::new(to.col + h - 1, to.row + w - 1));
         if self.hidden.meets(dst) {
-            ui::tell(
-                "Some of the rows here are hidden by a filter.",
-                "Clear the filters first, or paste somewhere else.",
-            );
+            tell_hidden();
             return None;
         }
         // The cells a formula goes on reading are on the sheet it came from.
@@ -821,6 +831,14 @@ impl App {
             }
         });
     }
+}
+
+/// Says why rows can't be pasted as columns over hidden ones.
+fn tell_hidden() {
+    ui::tell(
+        "Some of the rows here are hidden by a filter.",
+        "Clear the filters first, or paste somewhere else.",
+    );
 }
 
 /// Whether so many columns and rows fit from `at` on, or the person wants the part that does.

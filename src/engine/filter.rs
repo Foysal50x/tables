@@ -215,7 +215,10 @@ impl Hidden {
 
 /// The rows a filter looks at: below a kept heading, and above a total that closes the sheet.
 fn filterable(sheet: &Sheet) -> (u32, u32) {
-    let (cols, mut end) = sheet.used();
+    let cols = sheet.used().0;
+    // Not `used`, which counts rows below the total that only have a style.
+    let filled = (sheet.cells().iter()).filter(|(_, c)| !c.input.is_empty());
+    let mut end = filled.map(|(p, _)| p.row + 1).max().unwrap_or(0);
     let first = u32::from(sheet.header);
     if end > first + 1 && (0..cols).any(|c| sheet.closes(Pos::new(c, end - 1))) {
         end -= 1;
@@ -311,6 +314,9 @@ mod tests {
                 keep: Keep::Between("".into(), "10".into()),
             },
         ]);
+        assert_eq!(hidden(&s), [3, 4]);
+        // A style below it doesn't make it any less the last row.
+        s.restyle(Rect::cell(Pos::new(0, 6)), |st| st.bold = true);
         assert_eq!(hidden(&s), [3, 4]);
         // Its column moves with it, and takes it along when it goes.
         s.splice(Splice {

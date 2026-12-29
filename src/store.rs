@@ -195,6 +195,11 @@ impl Doc {
         (self.sheets.iter()).any(|s| Some(s.id) != except && s.name.to_lowercase() == name)
     }
 
+    /// Whether it has more than a lone sheet that was never renamed.
+    pub fn has_sheets(&self) -> bool {
+        !matches!(&self.sheets[..], [s] if s.id == FIRST && s.name == FIRST_NAME)
+    }
+
     /// Whether it is saved in the form older versions can read.
     pub fn is_plain(&self) -> bool {
         matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, s.grid.rules(), s.grid.filters()))

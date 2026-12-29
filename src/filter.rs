@@ -172,6 +172,8 @@ impl App {
 
     /// Goes to a cell in view, and says how many rows are.
     fn after_filters(&mut self, tx: &mut Tx) {
+        // The same filters again change nothing, but the row last typed in has been let go.
+        self.refilter();
         self.leave_hidden(tx);
         grid::reveal(self, self.sel().active, tx);
         let said = self.rows_shown().unwrap_or("Showing every row.".into());

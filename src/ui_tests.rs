@@ -3396,6 +3396,37 @@ mod filters {
     }
 
     #[test]
+    fn cells_cut_before_a_filter_hid_them_stay_put() {
+        let mut w = teas();
+        let filters = w.rt.state.sheet().filters().to_vec();
+        run(&mut w, "clear-filters");
+        select(&mut w, "B3", "B3");
+        w.cmd('x');
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        w.rt.update(|app, tx| app.change(tx, |s| s.set_filters(filters)));
+        select(&mut w, "C2", "C2");
+        w.rt.paste(&text);
+        w.frames(2);
+        assert_eq!((w.input("B3"), w.input("C2")), ("2", ""));
+        // Nor does text turned on its side go around a hidden row.
+        w.rt.update(|app, tx| app.paste("7\t8", crate::app::Paste::Turned, tx));
+        w.frames(2);
+        assert_eq!((w.input("C2"), w.input("C4")), ("", ""));
+    }
+
+    #[test]
+    fn the_same_filter_again_hides_the_row_last_typed_in() {
+        let mut w = teas();
+        select(&mut w, "A2", "A2");
+        w.keys("Pens\t");
+        assert!(!w.rt.state.hidden.has(1));
+        select(&mut w, "A2", "A2");
+        run(&mut w, "filter");
+        w.click("filter-save");
+        assert!(w.rt.state.hidden.has(1));
+    }
+
+    #[test]
     fn filters_are_saved_in_a_form_of_their_own() {
         let written = include_str!("../fixtures/v4/trip.table");
         let saved = store::Saved::parse(written).unwrap();
