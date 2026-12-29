@@ -821,9 +821,10 @@ impl Job<'_> {
             }
             // One of several cells with the same formula, which only the first has.
             (None, Some((from, input))) if f.text.is_empty() => {
-                self.take_room(input.len())?;
                 let by = |to: u32, from: u32| i64::from(to) - i64::from(from);
                 let moved = parse::shift_input(input, by(p.col, from.col), by(p.row, from.row));
+                // It can be longer than the first one, as A1 becomes ZZ100000.
+                self.take_room(moved.len())?;
                 (parse::parse(&moved[1..]).ok())
                     .map(|expr| (moved.into(), formula::is_restless(&expr)))
             }
