@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::app::Paste;
 use crate::engine::value::Money;
 use crate::theme::{Theme, font};
-use crate::{ui, versions};
+use crate::{templates, ui, versions};
 
 const QUERY: &str = "command-query";
 
@@ -151,7 +151,9 @@ impl App {
             (format!("currency:{}", m.code()), title, "")
         });
         let all = (ALL.iter()).map(|(id, title, keys)| (id.to_string(), title.to_string(), *keys));
-        let mut found: Vec<(u8, Found)> = (all.chain(monies))
+        let templates = (templates::ALL.iter())
+            .map(|(id, name)| (id.to_string(), format!("New Table: {name}"), ""));
+        let mut found: Vec<(u8, Found)> = (all.chain(templates).chain(monies))
             .filter_map(|(id, title, keys)| {
                 let rank = rank(&title.to_lowercase(), &query)?;
                 let can_run = self.can_run(&id);

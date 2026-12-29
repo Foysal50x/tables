@@ -4,7 +4,7 @@ use rune::prefs::Prefs;
 use rune::{Env, GesturePhase, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 use crate::app::App;
-use crate::engine::Pos;
+use crate::engine::{Pos, Value};
 use crate::store::{self, Doc, NamedSheet};
 
 struct Window {
@@ -3701,5 +3701,40 @@ mod checks {
         });
         let kinds: Vec<u32> = s.checks().iter().map(|c| c.range.min.col).collect();
         assert_eq!(kinds, [1, 2]);
+    }
+}
+
+#[test]
+fn templates_add_up_and_take_what_is_typed() {
+    let mut w = Window::open();
+    // Each with its sheet of totals, a cell there, and what that comes to.
+    let totals = [
+        ("new-budget", 0, "C9", "1304.5"),
+        ("new-expenses", 1, "D7", "36.5"),
+        ("new-inventory", 1, "C6", "87"),
+        ("new-project", 1, "B5", "3"),
+        ("new-content", 1, "D6", "1"),
+    ];
+    assert_eq!(totals.map(|t| t.0), crate::templates::ALL.map(|t| t.0));
+    for (id, on, cell, total) in totals {
+        w.run(id);
+        w.frames(2);
+        assert_eq!(w.selected(), "A2");
+        let saved = store::Saved::of(w.rt.state.doc()).json();
+        assert!(store::Saved::parse(&saved).is_some(), "{id}");
+        for k in 0..2 {
+            let sheet = w.rt.state.doc().sheets[k].id;
+            w.rt.update(|app, tx| app.show_sheet(sheet, tx));
+            let app = &w.rt.state;
+            assert!(app.broken.is_empty(), "{id}: {:?}", app.broken);
+            let mut values = app.calc().values().values();
+            assert!(
+                !values.any(|c| matches!(c.value, Value::Err(_))),
+                "{id}, sheet {k}"
+            );
+            if k == on {
+                assert_eq!(w.shown(cell), total, "{id}");
+            }
+        }
     }
 }

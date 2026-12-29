@@ -7,7 +7,7 @@ use crate::store::Doc;
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 
-fn build(rows: &[&[&str]], widths: &[f32]) -> Sheet {
+pub fn build(rows: &[&[&str]], widths: &[f32]) -> Sheet {
     let mut s = Sheet::default();
     s.header = true;
     for (r, row) in rows.iter().enumerate() {
@@ -21,11 +21,11 @@ fn build(rows: &[&[&str]], widths: &[f32]) -> Sheet {
     s
 }
 
-fn area(c0: u32, r0: u32, c1: u32, r1: u32) -> Rect {
+pub fn area(c0: u32, r0: u32, c1: u32, r1: u32) -> Rect {
     Rect::new(Pos::new(c0, r0), Pos::new(c1, r1))
 }
 
-fn head(s: &mut Sheet, cols: u32) {
+pub fn head(s: &mut Sheet, cols: u32) {
     s.restyle(area(0, 0, cols - 1, 0), |st| {
         st.bold = true;
         st.fill = Some(Tint::Gray);
