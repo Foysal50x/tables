@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
+use super::chart::{CHART_LIMIT, Chart, Charts};
 use super::check::{CHECK_LIMIT, Check, Checks};
 use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
@@ -256,6 +257,7 @@ pub struct Sheet {
     rules: Rules,
     filters: Filters,
     checks: Checks,
+    charts: Charts,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     /// Beside what `header` keeps in view. These are sorted like any others.
@@ -273,6 +275,7 @@ impl PartialEq for Sheet {
             && (Rc::ptr_eq(&self.rules, &other.rules) || self.rules == other.rules)
             && (Rc::ptr_eq(&self.filters, &other.filters) || self.filters == other.filters)
             && (Rc::ptr_eq(&self.checks, &other.checks) || self.checks == other.checks)
+            && (Rc::ptr_eq(&self.charts, &other.charts) || self.charts == other.charts)
             && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
     }
 }
@@ -285,6 +288,7 @@ impl Default for Sheet {
             rules: Rc::default(),
             filters: Rc::default(),
             checks: Rc::default(),
+            charts: Rc::default(),
             header: false,
             frozen: Frozen::default(),
             cols: START_COLS,
@@ -357,6 +361,16 @@ impl Sheet {
     pub fn set_checks(&mut self, mut checks: Vec<Check>) {
         checks.truncate(CHECK_LIMIT);
         self.checks = Rc::new(checks);
+    }
+
+    /// Its charts, each over the ones before it.
+    pub fn charts(&self) -> &[Chart] {
+        &self.charts
+    }
+
+    pub fn set_charts(&mut self, mut charts: Vec<Chart>) {
+        charts.truncate(CHART_LIMIT);
+        self.charts = Rc::new(charts);
     }
 
     /// One past the last column and row that hold anything.
@@ -541,6 +555,10 @@ impl Sheet {
             let checks = self.checks.iter().cloned();
             self.checks = Rc::new(checks.filter_map(|c| c.spliced(edit)).collect());
         }
+        if !self.charts.is_empty() {
+            let charts = self.charts.iter().cloned();
+            self.charts = Rc::new(charts.filter_map(|c| c.spliced(edit)).collect());
+        }
         let resize = |n: u32, min: u32, max: u32| {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
@@ -578,6 +596,10 @@ impl Sheet {
         if !self.checks.is_empty() {
             let checks = self.checks.iter().cloned();
             self.checks = Rc::new(checks.filter_map(|c| c.without(gone)).collect());
+        }
+        if !self.charts.is_empty() {
+            let charts = self.charts.iter().cloned();
+            self.charts = Rc::new(charts.filter_map(|c| c.without(gone)).collect());
         }
         self.frozen.rows = gone.kept(self.frozen.rows);
         self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);

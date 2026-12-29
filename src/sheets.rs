@@ -172,6 +172,11 @@ impl App {
             || self.may_need_newer("told.checks", "tables that limit what cells hold")
     }
 
+    /// The same for the form that has charts.
+    pub fn may_have_charts(&mut self) -> bool {
+        self.doc().has_charts() || self.may_need_newer("told.charts", "tables with charts")
+    }
+
     /// The same for all that another table has.
     pub fn may_hold(&mut self, doc: &Doc) -> bool {
         (!doc.has_sheets() || self.may_have_sheets())
@@ -179,6 +184,7 @@ impl App {
             && (!doc.has_filters() || self.may_have_filters())
             && (!doc.has_frozen() || self.may_have_frozen())
             && (!doc.has_checks() || self.may_have_checks())
+            && (!doc.has_charts() || self.may_have_charts())
     }
 
     /// `told` is set once the person has agreed to a folder holding such tables.

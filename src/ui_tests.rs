@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 15] = [
+const UNREADABLE: [&str; 17] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1024,6 +1024,8 @@ const UNREADABLE: [&str; 15] = [
     include_str!("../fixtures/unreadable/frozen-in-version-4.table"),
     include_str!("../fixtures/unreadable/checks-in-version-5.table"),
     include_str!("../fixtures/unreadable/backward-check.table"),
+    include_str!("../fixtures/unreadable/charts-in-version-6.table"),
+    include_str!("../fixtures/unreadable/huge-chart.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -3726,6 +3728,93 @@ mod checks {
         });
         let kinds: Vec<u32> = s.checks().iter().map(|c| c.range.min.col).collect();
         assert_eq!(kinds, [1, 2]);
+    }
+}
+
+mod charts {
+    use super::*;
+    use crate::engine::chart::{Data, Filled};
+    use crate::engine::filter::Hidden;
+    use crate::engine::refs::Gone;
+    use crate::engine::{Rect, Splice};
+
+    fn numbers(data: &Data) -> Vec<Vec<Option<f64>>> {
+        data.series.iter().map(|s| s.values.clone()).collect()
+    }
+
+    #[test]
+    fn a_chart_draws_the_rows_in_view_without_their_total() {
+        let mut w = Window::blank();
+        w.rt.paste("Day\tPaid\tKind\tTip\n2026-04-01\t3\ttea\t1\n\n2026-04-02\t9\tmilk\t\nTotal\t=SUM(B2:B4)\t\t1");
+        w.frames(2);
+        w.run("header");
+        w.run("chart");
+        w.rt.update(|app, tx| app.save_chart(tx));
+        w.frames(2);
+        let app = &w.rt.state;
+        let data = &app.charts[0];
+        // The empty row is no point, and the column without numbers no series.
+        assert_eq!(data.labels.len(), 2);
+        assert!(data.labels[0].contains('1'), "{:?}", data.labels);
+        let names: Vec<&str> = data.series.iter().map(|s| &*s.name).collect();
+        assert_eq!(names, ["Paid", "Tip"]);
+        assert_eq!(
+            numbers(data),
+            [vec![Some(3.0), Some(9.0)], vec![Some(1.0), None]]
+        );
+
+        // The same cells with a line for each row.
+        let mut across = app.sheet().charts()[0].clone();
+        across.by_row = true;
+        across.range = Rect::new(Pos::new(0, 0), Pos::new(3, 3));
+        let data = across.data(
+            app.sheet(),
+            app.calc(),
+            &Hidden::default(),
+            Filled::of(app.sheet()),
+        );
+        assert_eq!(data.labels, ["Paid", "Tip"]);
+        assert_eq!(
+            numbers(&data),
+            [vec![Some(3.0), Some(1.0)], vec![Some(9.0), None]]
+        );
+    }
+
+    #[test]
+    fn charts_are_saved_in_a_form_of_their_own_and_follow_their_cells() {
+        let written = include_str!("../fixtures/v7/trip.table");
+        let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        assert_eq!(store::Saved::of(&doc).json(), written);
+        let mut s = doc.sheets[0].grid.clone();
+        s.splice(Splice {
+            cols: true,
+            at: 0,
+            count: 1,
+        });
+        let at = |s: &crate::engine::Sheet| -> Vec<_> {
+            (s.charts().iter())
+                .map(|c| (c.range.min.col, c.col, c.row))
+                .collect()
+        };
+        assert_eq!(at(&s), [(1, 4, 1), (1, 4, 12)]);
+        // The second one's cells go, and with them the chart. The first one's go on to the end.
+        s.remove_rows(&Gone::new(&[0, 1]));
+        assert_eq!(at(&s), [(1, 4, 0)]);
+    }
+
+    #[test]
+    fn a_chart_is_printed_after_the_cells() {
+        let mut w = Window::blank();
+        w.rt.paste("Kind\tPaid\ntea\t3\nmilk\t9");
+        w.frames(2);
+        w.run("chart");
+        w.rt.update(|app, tx| app.save_chart(tx));
+        w.frames(2);
+        let pages = crate::print::lay_out(&w.rt.state).unwrap();
+        assert_eq!(pages.pages.len(), 2);
+        let is_area = |item: &crate::print::Item| matches!(item, crate::print::Item::Area { .. });
+        assert!(!pages.pages[0].iter().any(is_area));
+        assert!(pages.pages[1].iter().any(is_area));
     }
 }
 

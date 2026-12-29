@@ -8,7 +8,8 @@ use crate::engine::date::Order;
 use crate::engine::value::grouped;
 use crate::engine::{Format, HAlign, Pos, Value};
 use crate::grid::{self, PAD, ROW_H};
-use crate::theme::{FONT_SIZE, theme};
+use crate::plot::{Mark, plot};
+use crate::theme::{FONT_SIZE, Theme, theme};
 use crate::ui;
 
 /// Drawing takes the Mac about 40 ms a page.
@@ -31,6 +32,11 @@ pub enum Item {
         y: f32,
         w: f32,
         h: f32,
+        color: String,
+    },
+    /// A filled shape with these corners.
+    Area {
+        points: Vec<[f32; 2]>,
         color: String,
     },
     Text {
@@ -120,7 +126,8 @@ pub fn lay_out(app: &App) -> Result<Pages, String> {
     let fit = ((h - 2.0 * MARGIN - FOOT) / (ROW_H * scale)) as u32 - head;
     let shown: Vec<u32> = app.hidden.within((head, rows)).collect();
     let sheets = (shown.len() as u32).div_ceil(fit).max(1);
-    let count = runs.len() * sheets as usize;
+    let charts = chart_pages(app, &t, [room, h - 2.0 * MARGIN - FOOT]);
+    let count = runs.len() * sheets as usize + charts.len();
     if count > PAGE_LIMIT {
         return Err(format!(
             "This sheet takes {} pages. At most {PAGE_LIMIT} can be printed at once.",
@@ -134,28 +141,84 @@ pub fn lay_out(app: &App) -> Result<Pages, String> {
         for k in 0..sheets {
             let on_page = shown.iter().skip((k * fit) as usize).take(fit as usize);
             let rows: Vec<u32> = (0..head).chain(on_page.copied()).collect();
-            let mut page = page(app, run, &rows, scale);
-            if count > 1 {
-                let foot = |text, align| Item::Text {
-                    x: MARGIN,
-                    y: h - MARGIN - FOOT + 6.0,
-                    w: room,
-                    h: 12.0,
-                    text,
-                    size: 8.0,
-                    align,
-                    bold: false,
-                    italic: false,
-                    color: t.muted.hex(),
-                };
-                page.push(foot(title.clone(), "left"));
-                let n = pages.len() + 1;
-                page.push(foot(format!("Page {n} of {count}"), "right"));
-            }
-            pages.push(page);
+            pages.push(page(app, run, &rows, scale));
+        }
+    }
+    pages.extend(charts);
+    if count > 1 {
+        for (i, page) in pages.iter_mut().enumerate() {
+            let foot = |text, align| Item::Text {
+                x: MARGIN,
+                y: h - MARGIN - FOOT + 6.0,
+                w: room,
+                h: 12.0,
+                text,
+                size: 8.0,
+                align,
+                bold: false,
+                italic: false,
+                color: t.muted.hex(),
+            };
+            page.push(foot(title.clone(), "left"));
+            page.push(foot(format!("Page {} of {count}", i + 1), "right"));
         }
     }
     Ok(Pages { title, w, h, pages })
+}
+
+/// The charts, on pages of their own after the cells, where none is cut in two.
+fn chart_pages(app: &App, t: &Theme, [wide, tall]: [f32; 2]) -> Vec<Vec<Item>> {
+    let mut pages: Vec<Vec<Item>> = Vec::new();
+    let mut y = f32::INFINITY;
+    for (chart, data) in app.sheet().charts().iter().zip(&app.charts) {
+        let (w, h) = (f32::from(chart.width), f32::from(chart.height));
+        let scale = LARGEST.min(wide / w).min(tall / h);
+        if y + h * scale > tall {
+            pages.push(Vec::new());
+            y = 0.0;
+        }
+        let at = |[px, py]: [f32; 2]| [MARGIN + px * scale, MARGIN + y + py * scale];
+        let all = |points: Vec<[f32; 2]>| points.into_iter().map(at).collect();
+        let items = (plot(chart, data, t, [w, h]).marks.into_iter()).map(|mark| match mark {
+            Mark::Area(points, color) => Item::Area {
+                points: all(points),
+                color: color.hex(),
+            },
+            Mark::Line(points, width, color) => Item::Line {
+                points: all(points),
+                width: width * scale,
+                color: color.hex(),
+            },
+            Mark::Text(l) => {
+                let [x, y] = at([l.x, l.y]);
+                Item::Text {
+                    x,
+                    y,
+                    w: l.w * scale,
+                    h: l.h * scale,
+                    text: l.text,
+                    size: l.size * scale,
+                    align: align_name(l.align),
+                    bold: l.bold,
+                    italic: false,
+                    color: l.ink.hex(),
+                }
+            }
+        });
+        if let Some(page) = pages.last_mut() {
+            page.extend(items);
+        }
+        y += h * scale + 16.0;
+    }
+    pages
+}
+
+fn align_name(align: HAlign) -> &'static str {
+    match align {
+        HAlign::Left => "left",
+        HAlign::Center => "center",
+        HAlign::Right => "right",
+    }
 }
 
 fn page(app: &App, (from, to): (u32, u32), rows: &[u32], scale: f32) -> Vec<Item> {
@@ -222,11 +285,7 @@ fn page(app: &App, (from, to): (u32, u32), rows: &[u32], scale: f32) -> Vec<Item
                         h: ROW_H * scale,
                         text: shown.text.replace(['\n', '\r'], " "),
                         size: FONT_SIZE * scale,
-                        align: match shown.align {
-                            HAlign::Left => "left",
-                            HAlign::Center => "center",
-                            HAlign::Right => "right",
-                        },
+                        align: align_name(shown.align),
                         bold: style.bold,
                         italic: style.italic,
                         color: shown.ink.hex(),
@@ -346,6 +405,11 @@ mod out {
             .replace('"', "&quot;")
     }
 
+    fn joined(points: &[[f32; 2]]) -> String {
+        let points: Vec<_> = points.iter().map(|[x, y]| format!("{x},{y}")).collect();
+        points.join(" ")
+    }
+
     fn html(pages: &Pages) -> String {
         let (w, h) = (pages.w, pages.h);
         let mut out = format!(
@@ -367,6 +431,12 @@ mod out {
                         out,
                         "<div style=\"left:{x}pt;top:{y}pt;width:{w}pt;height:{h}pt;\
                          background:{color}\"></div>"
+                    ),
+                    Item::Area { points, color } => write!(
+                        out,
+                        "<svg width=\"{w}pt\" height=\"{h}pt\" viewBox=\"0 0 {w} {h}\">\
+                         <polygon points=\"{}\" fill=\"{color}\"/></svg>",
+                        joined(points)
                     ),
                     Item::Text {
                         x,
@@ -392,17 +462,13 @@ mod out {
                         points,
                         width,
                         color,
-                    } => {
-                        let points: Vec<_> =
-                            points.iter().map(|[x, y]| format!("{x},{y}")).collect();
-                        write!(
-                            out,
-                            "<svg width=\"{w}pt\" height=\"{h}pt\" viewBox=\"0 0 {w} {h}\">\
-                             <polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" \
-                             stroke-width=\"{width}\"/></svg>",
-                            points.join(" ")
-                        )
-                    }
+                    } => write!(
+                        out,
+                        "<svg width=\"{w}pt\" height=\"{h}pt\" viewBox=\"0 0 {w} {h}\">\
+                         <polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" \
+                         stroke-width=\"{width}\"/></svg>",
+                        joined(points)
+                    ),
                 };
             }
             out.push_str("</section>");

@@ -199,6 +199,7 @@ impl App {
     /// Works out again which rows are out of view.
     pub fn refilter(&mut self) {
         self.hidden = Hidden::new(self.sheet(), self.calc(), self.entered);
+        self.redraw_charts();
     }
 
     /// Lets go of the row last typed in once the active cell has left it, and moves the active

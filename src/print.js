@@ -34,7 +34,20 @@ function run(args) {
     return (looks[key] = { attributes, tall: font.ascender - font.descender });
   };
 
+  const along = (points) => {
+    const path = $.NSBezierPath.bezierPath;
+    points.forEach(([x, y], i) => {
+      if (i) path.lineToPoint($.NSMakePoint(x, y));
+      else path.moveToPoint($.NSMakePoint(x, y));
+    });
+    return path;
+  };
+
   const draw = {
+    Area(item) {
+      color(item.color).setFill;
+      along(item.points).fill;
+    },
     Fill(item) {
       color(item.color).setFill;
       $.NSRectFill($.NSMakeRect(item.x, item.y, item.w, item.h));
@@ -52,11 +65,7 @@ function run(args) {
       text.drawInRectWithAttributes(at, attributes);
     },
     Line(item) {
-      const path = $.NSBezierPath.bezierPath;
-      item.points.forEach(([x, y], i) => {
-        if (i) path.lineToPoint($.NSMakePoint(x, y));
-        else path.moveToPoint($.NSMakePoint(x, y));
-      });
+      const path = along(item.points);
       path.lineWidth = item.width;
       color(item.color).setStroke;
       path.stroke;

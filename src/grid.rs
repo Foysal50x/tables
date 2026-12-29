@@ -11,6 +11,7 @@ use rune_kit::{Kit, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Hold};
+use crate::chart;
 use crate::check;
 use crate::edit::Place;
 use crate::engine::filter::Hidden;
@@ -58,7 +59,7 @@ const ROOM: (f32, f32) = (160.0, 3.0 * ROW_H);
 
 /// How many rows in view are kept above the ones that scroll. They are drawn with the column
 /// letters. Fewer than were frozen when the window is too short for them.
-fn kept_rows(app: &App) -> u32 {
+pub fn kept_rows(app: &App) -> u32 {
     let sheet = app.sheet();
     let header = u32::from(sheet.header);
     let room = ((app.viewport[3] - HEAD_H - ROOM.1) / ROW_H).max(0.0) as u32;
@@ -171,6 +172,32 @@ pub fn step(app: &App, p: Pos, (dc, dr): (i32, i32)) -> Pos {
     let dr = dr - i32::from(dr > 0 && app.hidden.has(p.row));
     let row = app.hidden.at(to(app.hidden.place(p.row), dr, places(app)));
     Pos::new(col, row)
+}
+
+/// Where a cell's corner is among the cells that scroll. One that is kept is as if at their start.
+pub fn place_of(app: &App, p: Pos) -> [f32; 2] {
+    let place = app.hidden.place(p.row).saturating_sub(kept_rows(app));
+    [
+        col_x(app.sheet(), p.col).max(kept_width(app)),
+        place as f32 * ROW_H,
+    ]
+}
+
+/// The cell whose corner is nearest to a point among the cells that scroll.
+pub fn cell_near(app: &App, [x, y]: [f32; 2]) -> Pos {
+    let sheet = app.sheet();
+    let col = col_at(sheet, x);
+    let is_past = x - col_x(sheet, col) > sheet.width(col) / 2.0;
+    Pos::new(
+        (col + u32::from(is_past)).min(sheet.cols() - 1),
+        row_at(app, y + ROW_H / 2.0),
+    )
+}
+
+/// How wide and tall all the cells that scroll are.
+pub fn extent(app: &App) -> [f32; 2] {
+    let rows = places(app) - kept_rows(app);
+    [col_x(app.sheet(), app.sheet().cols()), rows as f32 * ROW_H]
 }
 
 /// Scrolls just far enough to show a cell.
@@ -1125,6 +1152,12 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Body))
         .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Body))
         .children(layer(app, t, hair, body_layer))
+        .children(chart::over(
+            app,
+            t,
+            [col_x(sheet, app.band.cols.0), body_layer.y(app.band.rows.0)],
+            [col_x(sheet, app.band.cols.1), body_layer.y(app.band.rows.1)],
+        ))
         .children(over(app, t, body_layer));
     let kept_layer = rows_layer((0, cols));
     let kept = (cols > 0).then(|| {
