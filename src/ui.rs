@@ -10,6 +10,7 @@ use rune_kit::{DialogMetrics, Kit, Menu, MenuMetrics, ScrollBar};
 use crate::actions;
 use crate::app::{App, Paste, Popover, now_ms, now_serial};
 use crate::clean;
+use crate::commands;
 use crate::edit::Place;
 use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
@@ -97,6 +98,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     highlight::dialog(app, &t, &kit, &mut layer);
     clean::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
+    commands::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();
@@ -516,8 +518,8 @@ fn storage(app: &App, t: &Theme) -> El {
     })
 }
 
-/// The fill of the open table's row in the list.
-fn selected_fill(t: &Theme) -> Color {
+/// The fill of the row in use in a list, such as the open table's.
+pub fn selected_fill(t: &Theme) -> Color {
     t.accent.alpha(if t.dark { 0.28 } else { 0.18 })
 }
 

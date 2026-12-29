@@ -9,6 +9,7 @@ use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
 use crate::clean::Cleaning;
+use crate::commands::Commands;
 use crate::edit::{Editing, Place};
 use crate::engine::date::Order;
 use crate::engine::highlight::Marks;
@@ -97,6 +98,7 @@ pub struct App {
     pub search: TextEdit,
     pub searched: Search,
     pub finder: Finder,
+    pub commands: Commands,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
     /// A highlight rule being made or changed, and the text it looks for.
@@ -203,6 +205,7 @@ impl App {
             search: TextEdit::new(""),
             searched: Search::default(),
             finder: Finder::default(),
+            commands: Commands::default(),
             importing: None,
             highlighting: None,
             cleaning: None,

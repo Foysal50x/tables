@@ -14,6 +14,36 @@ use crate::store::{NamedSheet, Selection};
 use crate::ui;
 use crate::versions;
 
+/// The commands that leave the table as it is, so an earlier version can take them.
+const READING: &[&str] = &[
+    "commands",
+    "sidebar",
+    "deleted",
+    "agents",
+    "copy",
+    "copy-csv",
+    "export",
+    "export-pdf",
+    "print",
+    "select-all",
+    "find",
+    "find-next",
+    "find-previous",
+    "sheet-next",
+    "sheet-previous",
+];
+
+/// The commands about whole tables, which close an earlier version first.
+const ABOUT_TABLES: &[&str] = &[
+    "new",
+    "import",
+    "import-sheet",
+    "import-rows",
+    "folder",
+    "duplicate",
+    "delete",
+];
+
 impl App {
     pub fn select(&mut self, active: Pos, far: Pos) {
         self.doc_mut().sheet_mut().select(Selection { active, far });
@@ -85,6 +115,7 @@ impl App {
                 ('\\', _) => "sidebar",
                 ('f', false) => "find",
                 ('p', false) => "print",
+                ('p', true) => "commands",
                 ('g', false) => "find-next",
                 ('g', true) => "find-previous",
                 ('v', true) => "paste-values",
@@ -171,6 +202,12 @@ impl App {
             || self.highlighting.is_some()
             || self.cleaning.is_some()
             || self.summarizing.is_some()
+            || self.commands.open
+    }
+
+    /// Whether a command does something while an earlier version is on screen.
+    pub fn is_for_versions(id: &str) -> bool {
+        READING.contains(&id) || ABOUT_TABLES.contains(&id)
     }
 
     /// Runs a named command. Menus, keys and the toolbar all come here.
@@ -180,22 +217,14 @@ impl App {
             return false;
         }
         if self.viewing.is_some() {
-            match id {
-                "sidebar" | "deleted" | "agents" | "copy" | "copy-csv" | "export"
-                | "export-pdf" | "print" | "select-all" | "find" | "find-next"
-                | "find-previous" | "sheet-next" | "sheet-previous" => {}
-                // These are about the table, not the version of it on screen.
-                "new" | "import" | "import-sheet" | "import-rows" | "folder" | "duplicate"
-                | "delete" => {
-                    self.leave_version(tx);
-                }
-                _ => {
-                    tx.announce(
-                        "This is an earlier version. Restore it to change it.",
-                        rune::LiveRegion::Polite,
-                    );
-                    return true;
-                }
+            if ABOUT_TABLES.contains(&id) {
+                self.leave_version(tx);
+            } else if !READING.contains(&id) {
+                tx.announce(
+                    "This is an earlier version. Restore it to change it.",
+                    rune::LiveRegion::Polite,
+                );
+                return true;
             }
         }
         self.popover = None;
@@ -323,6 +352,7 @@ impl App {
             "print" => self.print(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
+            "commands" => self.open_commands(),
             "versions" => self.open_versions(tx),
             "highlight" => self.open_highlight(),
             "clean" => self.open_clean(),
@@ -524,7 +554,7 @@ impl App {
         });
     }
 
-    fn read_and_paste(how: Paste, tx: &mut Tx) {
+    pub fn read_and_paste(how: Paste, tx: &mut Tx) {
         tx.read_clipboard(move |s: &mut Self, content, tx| {
             if content.text().is_empty() {
                 tx.announce("There is no text to paste.", rune::LiveRegion::Polite);
@@ -855,6 +885,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .separator();
     let m = add_sorts(m, app)
         .separator()
+        .item(PopupItem::new("commands", "Find a Command…"))
         .item(PopupItem::new("find", "Find and Replace…"))
         .item(PopupItem::new("highlight", "Highlight Cells…"))
         .item(PopupItem::new("clean", "Clean Up…"))

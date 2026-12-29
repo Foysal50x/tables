@@ -3247,3 +3247,33 @@ mod printing {
         assert!(lay_out(&Window::blank().rt.state).is_err());
     }
 }
+
+#[test]
+fn a_command_is_found_by_name_and_run() {
+    let mut w = Window::blank();
+    w.keys("5\n");
+    w.click_cell("A1");
+    let find = |w: &mut Window, name: &str| {
+        w.press(
+            Key::Command('p'),
+            Mods {
+                shift: true,
+                ..Mods::CMD
+            },
+        );
+        w.frames(20);
+        w.keys(name);
+    };
+    find(&mut w, "italic\n");
+    assert!(w.rt.state.style().italic && !w.rt.state.commands.open);
+    // The arrows choose among several, and those that can't run are passed over.
+    find(&mut w, "sheet");
+    w.press(Key::Up, Mods::NONE);
+    w.keys("\n");
+    let names: Vec<&str> = (w.rt.state.doc().sheets.iter())
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, ["Sheet 1", "Sheet 1 copy"]);
+    find(&mut w, "move sheet right\n");
+    assert!(w.rt.state.commands.open, "it is already the last one");
+}
