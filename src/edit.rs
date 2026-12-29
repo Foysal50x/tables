@@ -162,13 +162,21 @@ impl App {
     pub fn point_at(&mut self, a: Pos, b: Pos, tx: &mut Tx) {
         let away = self.editing_here().is_none();
         let shown = self.doc().sheet().name.clone();
+        let r = Rect::new(a, b);
+        let whole = self.sheet().whole(r);
+        // Merged cells are named by the one that holds what they show.
+        let r = if whole == self.sheet().block(a) {
+            Rect::cell(whole.min)
+        } else {
+            whole
+        };
         let Some(e) = &mut self.editing else { return };
         let caret = self.input.range().1;
         let start = match &e.pointed {
             Some((start, s)) if caret == start + s.len() => *start,
             _ => caret,
         };
-        let mut text = Rect::new(a, b).to_string();
+        let mut text = r.to_string();
         // After a colon it ends a range, whose start names the sheet.
         if away && !self.input.text[..start].ends_with(':') {
             text = format!("{}!{text}", quoted(&shown));

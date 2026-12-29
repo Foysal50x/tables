@@ -432,8 +432,11 @@ impl Sheet {
     }
 
     /// Makes one cell of a rect, in place of any merges in it. The first of its cells that holds
-    /// something moves to the top left, and what the others hold goes.
-    pub fn merge(&mut self, r: Rect) {
+    /// something moves to the top left, and what the others hold goes. What is past the last column
+    /// or row a sheet can have is left out.
+    pub fn merge(&mut self, mut r: Rect) {
+        r.max.col = r.max.col.min(MAX_COLS - 1);
+        r.max.row = r.max.row.min(MAX_ROWS - 1);
         if r.is_single() {
             return;
         }

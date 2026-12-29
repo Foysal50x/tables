@@ -3921,6 +3921,60 @@ mod merges {
     }
 
     #[test]
+    fn a_formula_names_merged_cells_whole() {
+        let mut w = titled();
+        w.click_cell("E5");
+        w.keys("=");
+        w.drag(w.at("B1"), w.at("C1"));
+        assert_eq!(w.rt.state.input.text, "=A1");
+        w.drag(w.at("B1"), w.at("D2"));
+        assert_eq!(w.rt.state.input.text, "=A1:D2");
+    }
+
+    #[test]
+    fn pasted_merges_stay_within_what_a_sheet_can_have() {
+        use crate::engine::refs::{MAX_COLS, MAX_ROWS};
+        let mut w = titled();
+        w.run("copy");
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        let paste = |w: &mut Window, from: Pos, to: Pos| {
+            w.rt.update(|app, tx| {
+                app.change(tx, |s| {
+                    s.enter(Pos::new(4, 1100), "last");
+                    s.enter(Pos::new(MAX_COLS - 1, 0), "last");
+                });
+                app.select(from, to);
+            });
+            w.rt.paste(&text);
+            w.frames(2);
+        };
+        // One more than there can be: nothing is pasted.
+        paste(&mut w, pos("A1"), pos("C1001"));
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+        assert_eq!(w.shown("A2"), "b");
+        let end = Pos::new(MAX_COLS - 2, 5);
+        paste(&mut w, end, end);
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "ZY6:ZZ6"]);
+        let saved = store::Saved::of(w.rt.state.doc()).json();
+        assert!(store::Saved::parse(&saved).is_some());
+
+        // A block at the end goes with its cells.
+        let mut s = Sheet::default();
+        s.merge(crate::engine::Rect::new(
+            Pos::new(0, MAX_ROWS - 2),
+            Pos::new(0, MAX_ROWS - 1),
+        ));
+        let mut t = s.clone();
+        s.splice(Splice {
+            cols: false,
+            at: MAX_ROWS - 1,
+            count: -1,
+        });
+        t.remove_rows(&Gone::new(&[MAX_ROWS - 1]));
+        assert!(s.merges().is_empty() && t.merges().is_empty());
+    }
+
+    #[test]
     fn a_sort_leaves_merged_cells_alone() {
         let mut w = titled();
         w.click_cell("A2");

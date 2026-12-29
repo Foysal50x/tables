@@ -45,7 +45,7 @@ pub fn instructions() -> String {
          neither needs the table read first. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
          inside its cell; there are no other charts, or formulas that read other tables. read_table \
-         lists merged cells as `merged`: the top left one holds what they show, and writing into \
+         lists merged cells as `merged`: the top left one holds what they show, and writing a value into \
          another takes them apart. Functions: {}.",
         names.join(", ")
     )

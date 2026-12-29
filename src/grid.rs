@@ -227,23 +227,22 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     let Rect { min, max } = sheet.block(p);
     let x0 = col_x(sheet, min.col);
     let kept = kept_width(app);
-    let x = if min.col < kept_cols(app) {
+    let x = if max.col < kept_cols(app) {
         sx
     } else {
         nudge(
             sx,
-            x0 - kept,
+            x0.max(kept) - kept,
             col_x(sheet, max.col + 1) - kept + hang(max.col, sheet.cols()),
             w - GUTTER - kept,
         )
     };
     let place = |row: u32| app.hidden.place(row).checked_sub(kept_rows(app));
-    let y = match place(min.row) {
-        Some(r) => nudge(
+    let y = match place(max.row) {
+        Some(last) => nudge(
             sy,
-            r as f32 * ROW_H,
-            // A row a filter hides is as tall as nothing.
-            place(max.row + 1).unwrap_or(r).max(r + 1) as f32 * ROW_H + hang(max.row, sheet.rows()),
+            place(min.row).unwrap_or(0) as f32 * ROW_H,
+            (last + 1) as f32 * ROW_H + hang(max.row, sheet.rows()),
             h - strip_height(app),
         ),
         None => sy,
@@ -322,10 +321,7 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
                 app.hold = Some(Hold::Point(p));
                 let (a, b) = match zone {
                     Zone::Gutter => (Pos::new(0, p.row), Pos::new(last_col, p.row)),
-                    _ => {
-                        let p = app.sheet().block(p).min;
-                        (p, p)
-                    }
+                    _ => (p, p),
                 };
                 app.point_at(a, b, tx);
                 return;

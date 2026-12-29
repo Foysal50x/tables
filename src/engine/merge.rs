@@ -34,13 +34,13 @@ impl Merge {
     /// The merge after rows or columns are inserted or deleted. `None` once at most one of its
     /// cells is left.
     pub fn spliced(self, edit: Splice) -> Option<Self> {
-        let range = self.range.spliced(edit)?;
+        let range = self.range.block_spliced(edit)?;
         (!range.is_single()).then_some(Self { range })
     }
 
     /// The merge after rows are removed. `None` once at most one of its cells is left.
     pub fn without(self, gone: &Gone) -> Option<Self> {
-        let range = self.range.without(gone)?;
+        let range = self.range.block_without(gone)?;
         (!range.is_single()).then_some(Self { range })
     }
 }

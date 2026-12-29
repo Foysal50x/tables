@@ -488,10 +488,7 @@ impl App {
             return;
         }
         if sheet.merges().len() >= MERGE_LIMIT && !sheet.has_merges(r) {
-            ui::tell(
-                "This sheet can’t have more merged cells.",
-                &format!("It has {MERGE_LIMIT} already, which is the most."),
-            );
+            tell_most_merged();
             return;
         }
         let filled = r.iter().filter(|p| !sheet.input(*p).is_empty());
@@ -771,15 +768,24 @@ impl App {
                 self.clip = Some(c);
                 return;
             }
-            let merges = if how == Paste::All
-                && !c.merges.is_empty()
-                && !self.hidden.meets(dst)
-                && self.may_have_merges()
-            {
-                c.merges
-            } else {
-                Vec::new()
-            };
+            let has_merges = how == Paste::All && !c.merges.is_empty() && !self.hidden.meets(dst);
+            if has_merges {
+                let is_moved = c.cut && c.doc == self.doc().id && c.sheet == self.doc().sheet().id;
+                let stay = (self.sheet().merges().iter())
+                    .filter(|m| !dst.holds(&m.range) && !(is_moved && c.rect.holds(&m.range)))
+                    .count();
+                let copies = (dst.cols() / w * (tall / h)) as usize;
+                if stay + c.merges.len() * copies > MERGE_LIMIT {
+                    tell_most_merged();
+                    self.clip = Some(c);
+                    return;
+                }
+                if !self.may_have_merges() {
+                    self.clip = Some(c);
+                    return;
+                }
+            }
+            let merges = if has_merges { c.merges } else { Vec::new() };
             let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
             let (from, to) = (self.doc().position(c.sheet), self.doc().active());
             self.edit_at(self.open, self.doc().sheet().id, tx, |doc| {
@@ -989,6 +995,13 @@ impl App {
 }
 
 /// Says why rows can't be pasted as columns over hidden ones.
+fn tell_most_merged() {
+    ui::tell(
+        "This sheet can’t have more merged cells.",
+        &format!("{MERGE_LIMIT} is the most a sheet can have."),
+    );
+}
+
 fn tell_hidden() {
     ui::tell(
         "Some of the rows here are hidden by a filter.",
