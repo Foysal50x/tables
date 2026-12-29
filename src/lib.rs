@@ -12,6 +12,7 @@ mod commands;
 mod connect;
 mod edit;
 mod engine;
+mod filter;
 mod find;
 mod grid;
 mod highlight;
@@ -135,6 +136,8 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "sort-down"),
         item!("Table", "fill-down"),
         item!("Table", "fill-right"),
+        item!("Table", "filter"),
+        item!("Table", "clear-filters"),
         item!("Table", "clean"),
         item!("Table", "summarize"),
         MenuItem::separator().menu("Table"),

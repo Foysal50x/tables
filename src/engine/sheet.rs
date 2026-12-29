@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
+use super::filter::{Filter, Filters, Hidden};
 use super::highlight::{RULE_LIMIT, Rule, Rules};
 use super::parse::{self, Expr};
 use super::refs::{Gone, Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
@@ -234,6 +235,7 @@ pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
     widths: Rc<BTreeMap<u32, f32>>,
     rules: Rules,
+    filters: Filters,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     cols: u32,
@@ -246,6 +248,7 @@ impl PartialEq for Sheet {
         (self.header, self.cols, self.rows) == (other.header, other.cols, other.rows)
             && (Rc::ptr_eq(&self.widths, &other.widths) || self.widths == other.widths)
             && (Rc::ptr_eq(&self.rules, &other.rules) || self.rules == other.rules)
+            && (Rc::ptr_eq(&self.filters, &other.filters) || self.filters == other.filters)
             && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
     }
 }
@@ -256,6 +259,7 @@ impl Default for Sheet {
             cells: Rc::default(),
             widths: Rc::default(),
             rules: Rc::default(),
+            filters: Rc::default(),
             header: false,
             cols: START_COLS,
             rows: START_ROWS,
@@ -308,6 +312,15 @@ impl Sheet {
     pub fn set_rules(&mut self, mut rules: Vec<Rule>) {
         rules.truncate(RULE_LIMIT);
         self.rules = Rc::new(rules);
+    }
+
+    /// What rows must hold to stay in view.
+    pub fn filters(&self) -> &[Filter] {
+        &self.filters
+    }
+
+    pub fn set_filters(&mut self, filters: Vec<Filter>) {
+        self.filters = Rc::new(filters);
     }
 
     /// One past the last column and row that hold anything.
@@ -484,6 +497,10 @@ impl Sheet {
             let rules = self.rules.iter().cloned();
             self.rules = Rc::new(rules.filter_map(|r| r.spliced(edit)).collect());
         }
+        if !self.filters.is_empty() {
+            let filters = self.filters.iter().cloned();
+            self.filters = Rc::new(filters.filter_map(|f| f.spliced(edit)).collect());
+        }
         let resize = |n: u32, min: u32, max: u32| {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
@@ -637,13 +654,19 @@ impl Sheet {
     }
 
     /// Extends `src` over `dst` (which contains it) as dragging the fill handle does: formulas
-    /// shift, sequences continue, and anything else repeats.
-    pub fn fill(&mut self, src: Rect, dst: Rect) {
+    /// shift, sequences continue, and anything else repeats. Rows out of view are passed over.
+    pub fn fill(&mut self, src: Rect, dst: Rect, hidden: &Hidden) {
         let vertical = dst.min.col == src.min.col && dst.max.col == src.max.col;
-        let lanes = if vertical {
-            src.min.col..=src.max.col
+        let rows = |r: Rect| hidden.within((r.min.row, r.max.row + 1)).collect();
+        let cols = |r: Rect| (r.min.col..=r.max.col).collect();
+        let (lanes, from, to): (Vec<u32>, Vec<u32>, Vec<u32>) = if vertical {
+            (cols(src), rows(src), rows(dst))
         } else {
-            src.min.row..=src.max.row
+            (rows(src), cols(src), cols(dst))
+        };
+        let Some(start) = (from.first()).and_then(|first| to.iter().position(|i| i == first))
+        else {
+            return;
         };
         for lane in lanes {
             let at = |i: u32| {
@@ -653,25 +676,19 @@ impl Sheet {
                     Pos::new(i, lane)
                 }
             };
-            let span = |r: Rect| {
-                if vertical {
-                    (r.min.row, r.max.row)
-                } else {
-                    (r.min.col, r.max.col)
-                }
-            };
-            let ((s0, s1), (d0, d1)) = (span(src), span(dst));
-            let cells: Vec<Cell> = (s0..=s1)
-                .map(|i| self.cells.get(&at(i)).cloned().unwrap_or_default())
+            let cells: Vec<Cell> = (from.iter())
+                .map(|i| self.cells.get(&at(*i)).cloned().unwrap_or_default())
                 .collect();
             let series = Series::detect(&cells);
-            let n = i64::from(s1 - s0 + 1);
-            for i in (d0..=d1).filter(|i| !(s0..=s1).contains(i)) {
-                let offset = i64::from(i) - i64::from(s0);
-                let from = offset.rem_euclid(n);
-                let mut cell = cells[from as usize].clone();
+            for (k, &i) in to.iter().enumerate() {
+                if (start..start + from.len()).contains(&k) {
+                    continue;
+                }
+                let offset = k as i64 - start as i64;
+                let source = offset.rem_euclid(from.len() as i64) as usize;
+                let mut cell = cells[source].clone();
                 if cell.is_formula() {
-                    let d = offset - from;
+                    let d = i64::from(i) - i64::from(from[source]);
                     let (dc, dr) = if vertical { (0, d) } else { (d, 0) };
                     cell.input = parse::shift_input(&cell.input, dc, dr).into();
                 } else if let Some(s) = &series {
@@ -867,14 +884,18 @@ impl Results {
         })
     }
 
-    pub fn summary(&self, r: Rect) -> Summary {
+    /// What the rows in view of a rect come to.
+    pub fn summary(&self, r: Rect, hidden: &Hidden) -> Summary {
         let mut s = Summary::default();
         let mut formats = Vec::new();
         for c in r.min.col..=r.max.col {
-            for (_, v) in self
+            for (p, v) in self
                 .0
                 .range(Pos::new(c, r.min.row)..=Pos::new(c, r.max.row))
             {
+                if hidden.has(p.row) {
+                    continue;
+                }
                 match v.value {
                     Value::Num(n) => {
                         s.sum += n;

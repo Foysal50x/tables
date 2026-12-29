@@ -12,6 +12,7 @@ use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
 use crate::app::now_ms;
+use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
 use crate::engine::refs::Gone;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
@@ -35,8 +36,8 @@ const NAME_LIMIT: usize = 100;
 pub const SHEET_LIMIT: usize = 200;
 
 /// Whether a lone sheet has nothing the form for a single one can't say.
-fn is_plain(id: SheetId, name: &str, rules: &[Rule]) -> bool {
-    id == FIRST && name == FIRST_NAME && rules.is_empty()
+fn is_plain(id: SheetId, name: &str, rules: &[Rule], filters: &[Filter]) -> bool {
+    id == FIRST && name == FIRST_NAME && rules.is_empty() && filters.is_empty()
 }
 
 /// One sheet of a workbook, and how it's being looked at.
@@ -196,10 +197,15 @@ impl Doc {
 
     /// Whether it is saved in the form older versions can read.
     pub fn is_plain(&self) -> bool {
-        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, s.grid.rules()))
+        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, s.grid.rules(), s.grid.filters()))
     }
 
-    /// Whether any sheet highlights cells, which takes the newest form.
+    /// Whether any sheet has a filter, which takes the newest form.
+    pub fn has_filters(&self) -> bool {
+        self.sheets.iter().any(|s| !s.grid.filters().is_empty())
+    }
+
+    /// Whether any sheet highlights cells, which takes a newer form.
     pub fn has_rules(&self) -> bool {
         self.sheets.iter().any(|s| !s.grid.rules().is_empty())
     }
@@ -380,6 +386,8 @@ struct SavedSheet {
     cells: SavedCells,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     rules: Vec<Rule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    filters: Vec<Filter>,
 }
 
 /// The form with a single sheet. A field it doesn't know means a newer version wrote it, and
@@ -406,6 +414,8 @@ struct SingleRef<'a> {
 const VERSION: u32 = 2;
 /// The same with highlight rules.
 const WITH_RULES: u32 = 3;
+/// The same with filters.
+const WITH_FILTERS: u32 = 4;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,6 +434,12 @@ struct SeveralRef<'a> {
     sheets: &'a [SavedSheet],
 }
 
+/// Whether filters make sense, with no more than one for a column.
+fn are_sound(filters: &[Filter]) -> bool {
+    let cols: BTreeSet<u32> = filters.iter().map(|f| f.col).collect();
+    cols.len() == filters.len() && filters.iter().all(Filter::is_sound)
+}
+
 impl Saved {
     pub fn of(doc: &Doc) -> Self {
         let sheet = |s: &NamedSheet| SavedSheet {
@@ -435,6 +451,7 @@ impl Saved {
                 .map(|(p, c)| (p.col, p.row, c.input.to_string(), c.style))
                 .collect(),
             rules: s.grid.rules().to_vec(),
+            filters: s.grid.filters().to_vec(),
         };
         Self {
             title: doc.title.clone(),
@@ -455,14 +472,17 @@ impl Saved {
                     widths: s.widths,
                     cells: s.cells,
                     rules: Vec::new(),
+                    filters: Vec::new(),
                 }],
             });
         }
         let s: Several = serde_json::from_str(json).ok()?;
         let ids: BTreeSet<SheetId> = s.sheets.iter().map(|s| s.id).collect();
         let names: BTreeSet<String> = s.sheets.iter().map(|s| s.name.to_lowercase()).collect();
-        let sound = matches!(s.version, VERSION | WITH_RULES)
-            && (s.version == WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
+        let sound = (VERSION..=WITH_FILTERS).contains(&s.version)
+            && (s.version >= WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
+            && (s.version >= WITH_FILTERS || s.sheets.iter().all(|s| s.filters.is_empty()))
+            && s.sheets.iter().all(|s| are_sound(&s.filters))
             && (s.sheets.iter())
                 .all(|s| s.rules.len() <= RULE_LIMIT && s.rules.iter().all(Rule::is_sound))
             && !s.sheets.is_empty()
@@ -478,13 +498,19 @@ impl Saved {
 
     /// Whether the form for a single sheet holds all there is.
     fn is_single(&self) -> bool {
-        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, &s.rules))
+        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, &s.rules, &s.filters))
     }
 
-    /// Versions from before there were rules refuse the form that has them, rather than drop them.
+    /// Versions from before there were rules or filters refuse the form that has them, rather
+    /// than drop them.
     fn version(&self) -> u32 {
-        let has_rules = self.sheets.iter().any(|s| !s.rules.is_empty());
-        if has_rules { WITH_RULES } else { VERSION }
+        if self.sheets.iter().any(|s| !s.filters.is_empty()) {
+            WITH_FILTERS
+        } else if self.sheets.iter().any(|s| !s.rules.is_empty()) {
+            WITH_RULES
+        } else {
+            VERSION
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -539,6 +565,7 @@ impl Saved {
                 let mut grid = Sheet::default();
                 grid.header = s.header;
                 grid.set_rules(s.rules);
+                grid.set_filters(s.filters);
                 for (col, w) in s.widths {
                     grid.set_width(col, w);
                 }

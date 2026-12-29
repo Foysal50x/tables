@@ -155,6 +155,11 @@ impl App {
         self.doc().has_rules() || self.may_need_newer("told.rules", "tables that highlight cells")
     }
 
+    /// The same for the form that has filters.
+    pub fn may_have_filters(&mut self) -> bool {
+        self.doc().has_filters() || self.may_need_newer("told.filters", "tables with filters")
+    }
+
     /// `told` is set once the person has agreed to a folder holding such tables.
     fn may_need_newer(&mut self, told: &str, what: &str) -> bool {
         #[cfg(not(target_arch = "wasm32"))]

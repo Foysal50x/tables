@@ -12,8 +12,10 @@ use crate::clean::Cleaning;
 use crate::commands::Commands;
 use crate::edit::{Editing, Place};
 use crate::engine::date::Order;
+use crate::engine::filter::Hidden;
 use crate::engine::highlight::Marks;
 use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, Style, date};
+use crate::filter::Filtering;
 use crate::find::Finder;
 use crate::grid::{self, Band};
 use crate::highlight::Highlighting;
@@ -48,6 +50,8 @@ pub struct Clip {
     pub doc: String,
     pub sheet: SheetId,
     pub rect: Rect,
+    /// The rows of it that were in view, which are those copied.
+    pub rows: Vec<u32>,
     pub cells: Vec<Cell>,
     /// The same without formulas, as they were when copied.
     pub values: Vec<Cell>,
@@ -87,6 +91,11 @@ pub struct App {
     pub open: usize,
     /// The results of every sheet of the open table.
     pub book: Calc,
+    /// The rows of the sheet on screen that its filters leave out of view.
+    pub hidden: Hidden,
+    /// The row last typed in, which stays in view until the active cell leaves it. A new row
+    /// would go out of view at its first cell otherwise.
+    pub entered: Option<u32>,
     pub editing: Option<Editing>,
     /// The text being edited in a cell or the formula bar.
     pub input: TextEdit,
@@ -99,6 +108,7 @@ pub struct App {
     pub searched: Search,
     pub finder: Finder,
     pub commands: Commands,
+    pub filtering: Filtering,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
     /// A highlight rule being made or changed, and the text it looks for.
@@ -206,6 +216,9 @@ impl App {
             searched: Search::default(),
             finder: Finder::default(),
             commands: Commands::default(),
+            filtering: Filtering::default(),
+            hidden: Hidden::default(),
+            entered: None,
             importing: None,
             highlighting: None,
             cleaning: None,
@@ -291,6 +304,8 @@ impl App {
         self.highlighting = None;
         self.cleaning = None;
         self.summarizing = None;
+        self.filtering.open = false;
+        self.entered = None;
         self.hold = None;
         self.tab_from = None;
         self.naming = None;
@@ -359,6 +374,7 @@ impl App {
         let now = now_serial();
         self.book.run(&doc.book(), now);
         self.marks = Marks::new(&doc.sheet().grid, self.book.on(doc.active()), now);
+        self.refilter();
     }
 
     /// A cell's style as drawn, with the fill a rule gives it.
@@ -482,7 +498,8 @@ impl App {
             Some(due) => tx.wake_at(due),
             None => {}
         }
-        self.poll_swipe(clock, tx)
+        let moved = self.leave_hidden(tx);
+        self.poll_swipe(clock, tx) || moved
     }
 
     pub fn save(&mut self) {

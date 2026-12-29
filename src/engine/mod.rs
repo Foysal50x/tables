@@ -5,6 +5,7 @@ pub mod clean;
 pub mod date;
 pub mod delimited;
 pub mod eval;
+pub mod filter;
 pub mod functions;
 pub mod highlight;
 pub mod import;
