@@ -133,10 +133,14 @@ impl Hidden {
             .filter(|(p, c)| (rows.0..rows.1).contains(&p.row) && !c.input.is_empty())
             .map(|(p, _)| p.row)
             .collect();
-        let refused: BTreeSet<u32> = (sheet.filters().iter())
+        let mut refused: BTreeSet<u32> = (sheet.filters().iter())
             .flat_map(|f| f.keep.refused(f.col, rows, sheet, results))
             .filter(|row| used.contains(row) && Some(*row) != entered)
             .collect();
+        // The active cell needs a row to be in, even on a full sheet where none passes.
+        if refused.len() as u32 == sheet.rows() {
+            refused.pop_last();
+        }
         Self {
             rows: refused.into_iter().collect(),
             of: used.len(),
@@ -239,7 +243,8 @@ pub fn choices(sheet: &Sheet, results: &Results, col: u32) -> Vec<(String, usize
 
 #[cfg(test)]
 mod tests {
-    use super::super::sheet::Calc;
+    use super::super::refs::MAX_ROWS;
+    use super::super::sheet::{Calc, Cell};
     use super::*;
 
     fn sheet(rows: &str) -> Sheet {
@@ -320,6 +325,22 @@ mod tests {
             count: -1,
         });
         assert_eq!(s.filters().len(), 1);
+    }
+
+    #[test]
+    fn a_full_sheet_keeps_a_row_when_none_passes() {
+        let mut s = Sheet::default();
+        for row in 0..MAX_ROWS {
+            let input = "x".into();
+            let style = Default::default();
+            s.put(Pos::new(0, row), Cell { input, style });
+        }
+        let keep = Keep::Contains("y".into());
+        s.set_filters(vec![Filter { col: 0, keep }]);
+        let mut calc = Calc::default();
+        calc.run(&[("", &s)], 46_000.5);
+        let h = Hidden::new(&s, calc.on(0), None);
+        assert_eq!((h.place(s.rows()), h.at(0)), (1, MAX_ROWS - 1));
     }
 
     #[test]

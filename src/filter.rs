@@ -9,9 +9,9 @@ use rune::{
 use rune_kit::{Dialog, Kit, ScrollBar};
 
 use crate::app::App;
+use crate::engine::date;
 use crate::engine::filter::{self, Filter, Hidden, Keep};
 use crate::engine::value::grouped;
-use crate::engine::{Pos, date};
 use crate::grid;
 use crate::store::SheetId;
 use crate::theme::{Theme, font, icons};
@@ -213,7 +213,7 @@ impl App {
         if !self.hidden.has(p.row) {
             return left;
         }
-        let to = Pos::new(p.col, self.hidden.at(self.hidden.place(p.row)));
+        let to = grid::step(self, p, (0, 1));
         self.select(to, to);
         grid::reveal(self, to, tx);
         true
