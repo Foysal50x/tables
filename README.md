@@ -6,6 +6,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Currency (€, £, ৳, ₹, ¥ and more), percent and date formats, text styles, and cell colors.
 - Several sheets in one table, as tabs, with formulas that read across them: `=SUM(Income!B2:B9)`.
 - Find and replace, sorting, filling, and undo.
+- Freeze rows and columns, so they stay in view while the rest scrolls.
 - Filters by value, text, number or date. Copying, filling and clearing leave hidden rows alone, and formulas still count them.
 - CSV import with a preview: codes keep their zeros, dates are read in one order, and nothing runs as a formula. A later file’s rows can be added to a sheet, without the ones already there. CSV export.
 - Highlight rules that fill cells or whole rows: above, below, contains, duplicates and overdue. A limit can be another column, such as a budget.

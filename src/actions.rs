@@ -7,6 +7,7 @@ use crate::edit::Place;
 use crate::engine::filter::Hidden;
 use crate::engine::refs::Gone;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS};
+use crate::engine::sheet::Frozen;
 use crate::engine::value::{self, Money};
 use crate::engine::{
     Cell, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, delimited, paste,
@@ -146,7 +147,8 @@ impl App {
             }
             return true;
         }
-        let page = ((self.viewport[3] - grid::HEAD_H) / grid::ROW_H).max(2.0) as i32 - 1;
+        let page =
+            ((self.viewport[3] - grid::strip_height(self)) / grid::ROW_H).max(2.0) as i32 - 1;
         match &ev.key {
             Key::Text(t) if t == " " && !cmd && !ev.mods.ctrl && self.is_checkbox() => {
                 self.toggle(self.sel().rect(), tx);
@@ -369,6 +371,9 @@ impl App {
             "highlight" => self.open_highlight(),
             "filter" => self.open_filter(self.sel().active.col),
             "clear-filters" => self.clear_filters(tx),
+            "freeze-rows" => self.freeze(false, tx),
+            "freeze-cols" => self.freeze(true, tx),
+            "unfreeze" => self.change(tx, |s| s.frozen = Frozen::default()),
             "clean" => self.open_clean(),
             "summarize" => self.open_summarize(),
             "duplicate" => {
@@ -416,6 +421,35 @@ impl App {
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
         let parts = self.in_view(self.sel().rect());
         self.change(tx, |s| parts.iter().for_each(|r| s.restyle(*r, &f)));
+    }
+
+    /// Keeps everything up to the selection's last row or column in view.
+    fn freeze(&mut self, cols: bool, tx: &mut Tx) {
+        let last = self.sel().rect().max;
+        let mut frozen = self.sheet().frozen;
+        if cols {
+            frozen.cols = last.col + 1;
+        } else {
+            frozen.rows = last.row + 1;
+        }
+        if !grid::fits(self, frozen) {
+            ui::tell(
+                "That would leave no room to scroll.",
+                "Choose a cell nearer the start of the sheet, or make the window larger.",
+            );
+            return;
+        }
+        if !self.may_have_frozen() {
+            return;
+        }
+        self.change(tx, |s| s.frozen = frozen);
+        grid::reveal(self, self.sel().active, tx);
+        let said = if cols {
+            format!("Columns up to {} stay in view.", col_name(last.col))
+        } else {
+            format!("Rows up to {} stay in view.", last.row + 1)
+        };
+        tx.announce(said, rune::LiveRegion::Polite);
     }
 
     /// The parts of a selection that filters leave in view. What is done to it stays off the rest.
@@ -919,12 +953,27 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("", ""),
         ],
     );
-    add(
+    let freeze = PopupMenu::new()
+        .item(PopupItem::new(
+            "freeze-rows",
+            format!("Up to Row {}", r.max.row + 1),
+        ))
+        .item(PopupItem::new(
+            "freeze-cols",
+            format!("Up to Column {}", col_name(r.max.col)),
+        ))
+        .item(PopupItem::new("unfreeze", "Unfreeze").enabled(!app.sheet().frozen.is_none()));
+    let m = add(
         add_sorts(m, app),
         &[
             ("", ""),
             ("filter", "Filter…"),
             ("highlight", "Highlight Cells…"),
+        ],
+    );
+    add(
+        m.submenu("Freeze", freeze),
+        &[
             ("clear", "Clear Contents"),
             ("clear-style", "Clear Formatting"),
             ("delete-rows", &rows),

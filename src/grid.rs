@@ -14,6 +14,7 @@ use crate::app::{App, Hold};
 use crate::edit::Place;
 use crate::engine::filter::Hidden;
 use crate::engine::refs::same_name;
+use crate::engine::sheet::Frozen;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint, Value, col_name, parse, value};
 use crate::filter;
 use crate::theme::{Theme, cell_font, font, text_width};
@@ -51,13 +52,49 @@ fn col_at(sheet: &Sheet, x: f32) -> u32 {
     sheet.cols() - 1
 }
 
-/// The first row that scrolls. A header row is drawn with the column letters instead.
-fn first_row(sheet: &Sheet) -> u32 {
-    u32::from(sheet.header)
+/// Room always left for the part that scrolls, whatever is frozen.
+const ROOM: (f32, f32) = (160.0, 3.0 * ROW_H);
+
+/// How many rows in view are kept above the ones that scroll. They are drawn with the column
+/// letters. Fewer than were frozen when the window is too short for them.
+fn kept_rows(app: &App) -> u32 {
+    let sheet = app.sheet();
+    let header = u32::from(sheet.header);
+    let room = ((app.viewport[3] - HEAD_H - ROOM.1) / ROW_H).max(0.0) as u32;
+    let frozen = app.hidden.place(sheet.frozen.rows);
+    frozen.min(room).max(header)
 }
 
-fn strip_height(sheet: &Sheet) -> f32 {
-    HEAD_H + first_row(sheet) as f32 * ROW_H
+/// How many columns are kept beside the ones that scroll.
+fn kept_cols(app: &App) -> u32 {
+    let room = app.viewport[2] - GUTTER - ROOM.0;
+    let mut edge = 0.0;
+    let wide = (0..app.sheet().frozen.cols).take_while(|c| {
+        edge += app.sheet().width(*c);
+        edge <= room
+    });
+    wide.count() as u32
+}
+
+/// Whether so many rows and columns can be kept in view in this window.
+pub fn fits(app: &App, frozen: Frozen) -> bool {
+    let rows = app.hidden.place(frozen.rows) as f32 * ROW_H;
+    rows <= app.viewport[3] - HEAD_H - ROOM.1
+        && col_x(app.sheet(), frozen.cols) <= app.viewport[2] - GUTTER - ROOM.0
+}
+
+/// The first row that scrolls.
+fn first_row(app: &App) -> u32 {
+    app.hidden.at(kept_rows(app))
+}
+
+pub fn strip_height(app: &App) -> f32 {
+    HEAD_H + kept_rows(app) as f32 * ROW_H
+}
+
+/// How wide the kept columns are.
+fn kept_width(app: &App) -> f32 {
+    col_x(app.sheet(), kept_cols(app))
 }
 
 /// How many rows in view there are, and so one past the place of the last one.
@@ -66,7 +103,7 @@ fn places(app: &App) -> u32 {
 }
 
 fn row_at(app: &App, y: f32) -> u32 {
-    let place = (y / ROW_H).floor().max(0.0) as u32 + first_row(app.sheet());
+    let place = (y / ROW_H).floor().max(0.0) as u32 + kept_rows(app);
     app.hidden.at(place.min(places(app) - 1))
 }
 
@@ -77,12 +114,12 @@ fn visible(app: &App) -> Band {
     let [_, _, w, h] = app.viewport;
     Band {
         cols: (
-            col_at(sheet, sx),
+            col_at(sheet, sx + kept_width(app)),
             col_at(sheet, sx + (w - GUTTER).max(0.0)) + 1,
         ),
         rows: (
             row_at(app, sy),
-            row_at(app, sy + (h - strip_height(sheet)).max(0.0)) + 1,
+            row_at(app, sy + (h - strip_height(app)).max(0.0)) + 1,
         ),
     }
 }
@@ -92,13 +129,13 @@ pub fn band(app: &App) -> Band {
     let sheet = app.sheet();
     Band {
         cols: (
-            v.cols.0.saturating_sub(SPARE / 2),
+            v.cols.0.saturating_sub(SPARE / 2).max(kept_cols(app)),
             (v.cols.1 + SPARE / 2).min(sheet.cols()),
         ),
         rows: (
             (app.hidden
                 .at(app.hidden.place(v.rows.0).saturating_sub(SPARE * 2)))
-            .max(first_row(sheet)),
+            .max(first_row(app)),
             (app.hidden.at(app.hidden.place(v.rows.1) + SPARE * 2)).min(sheet.rows()),
         ),
     }
@@ -151,18 +188,23 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     // column have no handle, and nothing to scroll past.
     let hang = |at: u32, n: u32| if at + 1 < n { 6.0 } else { 0.0 };
     let x0 = col_x(sheet, p.col);
-    let x = nudge(
-        sx,
-        x0,
-        x0 + sheet.width(p.col) + hang(p.col, sheet.cols()),
-        w - GUTTER,
-    );
-    let y = match app.hidden.place(p.row).checked_sub(first_row(sheet)) {
+    let kept = kept_width(app);
+    let x = if p.col < kept_cols(app) {
+        sx
+    } else {
+        nudge(
+            sx,
+            x0 - kept,
+            x0 - kept + sheet.width(p.col) + hang(p.col, sheet.cols()),
+            w - GUTTER - kept,
+        )
+    };
+    let y = match app.hidden.place(p.row).checked_sub(kept_rows(app)) {
         Some(r) => nudge(
             sy,
             r as f32 * ROW_H,
             (r + 1) as f32 * ROW_H + hang(p.row, sheet.rows()),
-            h - strip_height(sheet),
+            h - strip_height(app),
         ),
         None => sy,
     };
@@ -177,24 +219,41 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
 #[derive(Clone, Copy, PartialEq)]
 enum Zone {
     Body,
-    /// The column letters, and the header row under them.
+    /// The column letters, and the kept rows under them.
     Strip,
     Gutter,
     Corner,
 }
 
-/// The cell under a point in the window.
-fn cell_at(app: &App, x: f32, y: f32, from: Zone) -> Pos {
+/// Whether a point in the window is over the kept columns, and over the kept rows.
+fn over_kept(app: &App, x: f32, y: f32) -> (bool, bool) {
+    let [vx, vy, ..] = app.viewport;
+    (
+        x - vx < GUTTER + kept_width(app),
+        y - vy < strip_height(app),
+    )
+}
+
+/// The cell under a point in the window, for a drag that began over the kept columns or rows as
+/// `from` says. One from the part that scrolls doesn't enter them until that is back at its start.
+fn cell_at(app: &App, x: f32, y: f32, from: (bool, bool)) -> Pos {
     let sheet = app.sheet();
     let [vx, vy, ..] = app.viewport;
     let [sx, sy] = app.scroll.get();
-    let top = strip_height(sheet);
-    let row = if sheet.header && y - vy < top && (from == Zone::Strip || sy == 0.0) {
-        0
+    let (left, above) = over_kept(app, x, y);
+    let (cols, rows) = (kept_cols(app), kept_rows(app));
+    let col = if cols > 0 && left && (from.0 || sx == 0.0) {
+        col_at(sheet, x - vx - GUTTER)
     } else {
-        row_at(app, y - vy - top + sy)
+        col_at(sheet, x - vx - GUTTER + sx)
     };
-    Pos::new(col_at(sheet, x - vx - GUTTER + sx), row)
+    let row = if rows > 0 && above && (from.1 || sy == 0.0) {
+        let place = ((y - vy - HEAD_H) / ROW_H).floor().max(0.0) as u32;
+        app.hidden.at(place.min(rows - 1))
+    } else {
+        row_at(app, y - vy - strip_height(app) + sy)
+    };
+    Pos::new(col, row)
 }
 
 /// Ends any entry before a press acts on a cell. True when that went back to the sheet the entry
@@ -207,7 +266,13 @@ fn ends_away(app: &mut App, tx: &mut Tx) -> bool {
 
 fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
     let [x, y] = d.window;
-    let p = cell_at(app, x, y, zone);
+    // The numbers of the kept rows are under the corner.
+    let zone = if zone == Zone::Corner && y - d.dy - app.viewport[1] >= HEAD_H {
+        Zone::Gutter
+    } else {
+        zone
+    };
+    let p = cell_at(app, x, y, over_kept(app, x - d.dx, y - d.dy));
     let (last_col, last_row) = (app.sheet().cols() - 1, app.sheet().rows() - 1);
     match d.phase {
         Phase::Down => {
@@ -307,7 +372,12 @@ fn on_box(app: &App, p: Pos, x: f32) -> bool {
     if sheet.checked(p).is_none() || sheet.input(p).is_empty() {
         return false;
     }
-    let cell = app.viewport[0] + GUTTER + col_x(sheet, p.col) - app.scroll.get()[0];
+    let scrolled = if p.col < kept_cols(app) {
+        0.0
+    } else {
+        app.scroll.get()[0]
+    };
+    let cell = app.viewport[0] + GUTTER + col_x(sheet, p.col) - scrolled;
     let left = cell + box_left(sheet.style(p).align, sheet.width(p.col));
     (left - 3.0..=left + BOX + 3.0).contains(&x)
 }
@@ -316,7 +386,8 @@ fn on_box(app: &App, p: Pos, x: f32) -> bool {
 fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
     let [x, y, w, h] = app.viewport;
     let [px, py] = d.window;
-    let outside = px < x + GUTTER || px > x + w || py < y + strip_height(app.sheet()) || py > y + h;
+    let (left, above) = over_kept(app, px, py);
+    let outside = left || above || px > x + w || py > y + h;
     let to = match app.hold {
         Some(Hold::Columns) => Pos::new(p.col, visible(app).rows.0),
         Some(Hold::Rows) => Pos::new(visible(app).cols.0, p.row),
@@ -361,7 +432,8 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
         return;
     }
     let src = app.sel().rect();
-    let p = cell_at(app, d.window[0], d.window[1], Zone::Body);
+    let from = (src.max.col < kept_cols(app), src.max.row < first_row(app));
+    let p = cell_at(app, d.window[0], d.window[1], from);
     match d.phase {
         Phase::Down => app.hold = Some(Hold::Fill(src)),
         Phase::Move => {
@@ -433,7 +505,7 @@ fn fitted_width(app: &App, col: u32) -> f32 {
 }
 
 fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
-    let p = cell_at(app, at.x, at.y, zone);
+    let p = cell_at(app, at.x, at.y, over_kept(app, at.x, at.y));
     if ends_away(app, tx) {
         return;
     }
@@ -454,9 +526,10 @@ fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
     });
 }
 
-/// Which rows a layer of cells shows, and where its first one sits.
+/// Which cells a layer shows, and where its first row sits.
 #[derive(Clone, Copy)]
 struct Layer<'a> {
+    cols: (u32, u32),
     rows: (u32, u32),
     /// The row at y = 0 and the y it starts at.
     origin: (u32, f32),
@@ -479,22 +552,30 @@ fn boxed(app: &App, layer: Layer, r: Rect) -> El {
     let sheet = app.sheet();
     let x = col_x(sheet, r.min.col);
     let w = col_x(sheet, r.max.col + 1) - x;
-    let top = r.min.row.max(layer.rows.0);
-    el().absolute(x, layer.y(top))
-        .size(w, layer.y(r.max.row + 1) - layer.y(top))
+    // One that begins above the layer has its top edge out of sight, a row up.
+    let top = if r.min.row < layer.rows.0 {
+        layer.y(layer.rows.0) - ROW_H
+    } else {
+        layer.y(r.min.row)
+    };
+    el().absolute(x, top)
+        .size(w, layer.y(r.max.row + 1) - top)
         .inert()
 }
 
-/// Whether any of `r` is in the layer's rows.
+/// Whether any of `r` is in the layer.
 fn meets(layer: Layer, r: Rect) -> bool {
-    r.min.row < layer.rows.1 && r.max.row >= layer.rows.0
+    r.min.row < layer.rows.1
+        && r.max.row >= layer.rows.0
+        && r.min.col < layer.cols.1
+        && r.max.col >= layer.cols.0
 }
 
-/// Fills, text, ruling, selection and editor for one layer's rows. The header row and the
-/// scrolling body are each a layer.
+/// Fills, text, ruling and selection for one layer. The kept rows, the kept columns, where the
+/// two cross, and the scrolling body are each a layer.
 fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let sheet = app.sheet();
-    let Band { cols, .. } = app.band;
+    let cols = layer.cols;
     let (x0, x1) = (col_x(sheet, cols.0), col_x(sheet, cols.1));
     let (y0, y1) = (layer.y(layer.rows.0), layer.y(layer.rows.1));
     let mut out = Vec::new();
@@ -578,12 +659,41 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     }
     out.extend(texts);
     out.extend(marks(app, t, layer));
+    out
+}
+
+/// What may reach past a layer's edge: the fill handle and the open cell.
+fn over(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
+    let mut out = Vec::new();
+    if let Some(p) = handle_corner(app)
+        && (layer.cols.0..layer.cols.1).contains(&p.col)
+    {
+        let at = (col_x(app.sheet(), p.col + 1), layer.y(p.row + 1));
+        if is_last_kept(app, p.row) {
+            // Half of it hangs below the kept rows. `view` draws the top over their divider, and
+            // this draws the rest, pinned under them as the others scroll.
+            if layer.rows.0 > p.row {
+                out.push(
+                    fill_handle(t, at)
+                        .key("fill-handle-below")
+                        .sticky_top(strip_height(app) - 8.0),
+                );
+            }
+        } else if (layer.rows.0..layer.rows.1).contains(&p.row) {
+            out.push(fill_handle(t, at).key("fill-handle").label("Fill handle"));
+        }
+    }
     if let Some(e) = app.editing_here()
-        && (layer.rows.0..layer.rows.1).contains(&e.pos.row)
+        && meets(layer, Rect::cell(e.pos))
     {
         out.push(editor(app, t, layer, e.pos, e.place));
     }
     out
+}
+
+/// Whether a row is the one just above those that scroll.
+fn is_last_kept(app: &App, row: u32) -> bool {
+    row < first_row(app) && app.hidden.place(row) + 1 == kept_rows(app)
 }
 
 fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> El {
@@ -800,20 +910,6 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
         }
         return out;
     }
-    let handle = handle_corner(app).map(|p| (col_x(app.sheet(), p.col + 1), layer.y(p.row + 1)));
-    // A handle on the frozen header row hangs below it: `view` draws the top over the header's
-    // divider, and the body draws the rest, pinned under the header as the rows scroll.
-    let frozen = app.sheet().header && r.max.row == 0;
-    if frozen
-        && layer.rows.0 > 0
-        && let Some(at) = handle
-    {
-        out.push(
-            fill_handle(t, at)
-                .key("fill-handle-below")
-                .sticky_top(strip_height(app.sheet()) - 8.0),
-        );
-    }
     if !meets(layer, r) {
         return out;
     }
@@ -823,7 +919,7 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                 .key("range")
                 .fill(t.accent.alpha(if t.dark { 0.16 } else { 0.09 })),
         );
-        if (layer.rows.0..layer.rows.1).contains(&sel.active.row) {
+        if meets(layer, Rect::cell(sel.active)) {
             let one = boxed(app, layer, Rect::cell(sel.active));
             out.push(one.key("active").border(1.0, t.accent.alpha(0.6)));
         }
@@ -844,12 +940,6 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                 .border(1.0, t.accent)
                 .radius(2.0),
         );
-    }
-    if !frozen
-        && (layer.rows.0..layer.rows.1).contains(&r.max.row)
-        && let Some(at) = handle
-    {
-        out.push(fill_handle(t, at).key("fill-handle").label("Fill handle"));
     }
     out
 }
@@ -909,7 +999,12 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
             .inert();
     }
     // Grows with its text, to the edge of the view.
-    let edge = app.scroll.get()[0] + app.viewport[2] - GUTTER - 8.0;
+    let scrolled = if p.col < kept_cols(app) {
+        0.0
+    } else {
+        app.scroll.get()[0]
+    };
+    let edge = scrolled + app.viewport[2] - GUTTER - 8.0;
     let want = text_width(&app.input.text, style.bold) + 2.0 * PAD + 16.0;
     let w = want.min(edge - x).max(w);
     el().key("editor")
@@ -936,12 +1031,12 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
         )
 }
 
-fn letters(app: &App, t: &Theme) -> Vec<El> {
+fn letters(app: &App, t: &Theme, cols: (u32, u32)) -> Vec<El> {
     let sheet = app.sheet();
     let sel = app.sel().rect();
     let mut out = Vec::new();
-    let mut x = col_x(sheet, app.band.cols.0);
-    for c in app.band.cols.0..app.band.cols.1 {
+    let mut x = col_x(sheet, cols.0);
+    for c in cols.0..cols.1 {
         let w = sheet.width(c);
         let on = (sel.min.col..=sel.max.col).contains(&c);
         out.push(
@@ -993,10 +1088,24 @@ fn heading(t: &Theme, on: bool, label: String) -> El {
 pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let sheet = app.sheet();
     let sel = app.sel().rect();
-    let (width, top) = (col_x(sheet, sheet.cols()), strip_height(sheet));
-    let height = (places(app) - first_row(sheet)) as f32 * ROW_H;
+    let (width, top) = (col_x(sheet, sheet.cols()), strip_height(app));
+    let (cols, rows, wide) = (kept_cols(app), kept_rows(app), kept_width(app));
+    let height = (places(app) - rows) as f32 * ROW_H;
     let rule = |x: f32, y: f32, w: f32, h: f32, c: Color| el().absolute(x, y).size(w, h).fill(c);
 
+    let rows_layer = |cols: (u32, u32)| Layer {
+        cols,
+        rows: app.band.rows,
+        origin: (first_row(app), 0.0),
+        hidden: &app.hidden,
+    };
+    let head_layer = |cols: (u32, u32)| Layer {
+        cols,
+        rows: (0, first_row(app)),
+        origin: (0, HEAD_H),
+        hidden: &app.hidden,
+    };
+    let body_layer = rows_layer(app.band.cols);
     let body = el()
         .key("cells")
         .role("grid")
@@ -1006,19 +1115,30 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .cursor(Cursor::Default)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Body))
         .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Body))
-        .children(layer(
-            app,
-            t,
-            hair,
-            Layer {
-                rows: app.band.rows,
-                origin: (first_row(sheet), 0.0),
-                hidden: &app.hidden,
-            },
-        ));
+        .children(layer(app, t, hair, body_layer))
+        .children(over(app, t, body_layer));
+    let kept_layer = rows_layer((0, cols));
+    let kept = (cols > 0).then(|| {
+        el().key("kept-cells")
+            .absolute(GUTTER, 0.0)
+            .size(wide, height)
+            .fill(t.bg)
+            .sticky_left(GUTTER)
+            .cursor(Cursor::Default)
+            .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Body))
+            .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Body))
+            .child(
+                el().absolute(0.0, 0.0)
+                    .size(wide, height)
+                    .clip_soft(0.0)
+                    .children(layer(app, t, hair, kept_layer)),
+            )
+            .child(rule(wide - hair, 0.0, hair, height, t.edge))
+            .children(over(app, t, kept_layer))
+    });
 
     let numbers = app.hidden.within(app.band.rows).map(|r| {
-        let y = (app.hidden.place(r) - first_row(sheet)) as f32 * ROW_H;
+        let y = (app.hidden.place(r) - rows) as f32 * ROW_H;
         let on = (sel.min.row..=sel.max.row).contains(&r);
         heading(t, on, (r + 1).to_string())
             .key(format!("row-{r}"))
@@ -1043,17 +1163,36 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .clip_soft(0.0)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Strip))
         .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Strip))
-        .children(letters(app, t));
-    if sheet.header {
-        let head = Layer {
-            rows: (0, 1),
-            origin: (0, HEAD_H),
-            hidden: &app.hidden,
-        };
+        .children(letters(app, t, app.band.cols));
+    if rows > 0 {
+        let head = head_layer(app.band.cols);
         strip = strip
             .child(rule(0.0, HEAD_H - hair, width, hair, t.edge))
-            .children(layer(app, t, hair, head));
+            .children(layer(app, t, hair, head))
+            .children(over(app, t, head));
     }
+    let kept_strip = (cols > 0).then(|| {
+        let head = head_layer((0, cols));
+        el().key("kept-strip")
+            .absolute(GUTTER, 0.0)
+            .size(wide, top)
+            .fill(t.bg)
+            .sticky_left(GUTTER)
+            .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Strip))
+            .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Strip))
+            .child(
+                el().absolute(0.0, 0.0)
+                    .size(wide, top)
+                    .clip_soft(0.0)
+                    .child(rule(0.0, 0.0, wide, HEAD_H, t.header))
+                    .children(letters(app, t, (0, cols)))
+                    .child(rule(0.0, HEAD_H - hair, wide, hair, t.edge))
+                    .children(layer(app, t, hair, head)),
+            )
+            .child(rule(0.0, top - hair, wide, hair, t.edge))
+            .child(rule(wide - hair, 0.0, hair, top, t.edge))
+            .children(over(app, t, head))
+    });
     let mut corner = el()
         .key("corner")
         .label("Select all")
@@ -1062,14 +1201,16 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .sticky_left(0.0)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Corner))
         .child(rule(GUTTER - hair, 0.0, hair, top, t.edge));
-    if sheet.header {
-        let on = sel.min.row == 0;
+    if rows > 0 {
+        let numbers = (0..rows).map(|place| {
+            let r = app.hidden.at(place);
+            let on = (sel.min.row..=sel.max.row).contains(&r);
+            heading(t, on, (r + 1).to_string())
+                .absolute(0.0, HEAD_H + place as f32 * ROW_H)
+                .size(GUTTER, ROW_H)
+        });
         corner = corner
-            .child(
-                heading(t, on, "1".into())
-                    .absolute(0.0, HEAD_H)
-                    .size(GUTTER, ROW_H),
-            )
+            .children(numbers)
             .child(rule(0.0, HEAD_H - hair, GUTTER, hair, t.edge));
     }
     corner = corner.child(rule(0.0, top - hair, GUTTER, hair, t.edge));
@@ -1077,7 +1218,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let mut head = el()
         .key("head")
         .size(GUTTER + width, top)
-        .fill(if sheet.header { t.bg } else { t.header })
+        .fill(if rows > 0 { t.bg } else { t.header })
         .sticky_top(0.0)
         .child(
             el().absolute(0.0, 0.0)
@@ -1086,22 +1227,34 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         )
         .child(strip)
         .child(rule(0.0, top - hair, GUTTER + width, hair, t.edge));
-    // The top of a handle on the header row, over the divider and under the corner.
-    if sheet.header
-        && let Some(p) = handle_corner(app).filter(|p| p.row == 0)
-    {
-        let x = GUTTER + col_x(sheet, p.col + 1);
-        head = head.child(
-            el().absolute(x - 8.0, top - 8.0)
-                .size(14.0, 8.0)
-                .clip_soft(0.0)
-                .child(
-                    fill_handle(t, (8.0, 8.0))
-                        .key("fill-handle")
-                        .label("Fill handle"),
-                ),
-        );
-    }
+    // The top of a handle on the last kept row, over the divider and under the corner. The kept
+    // columns cover it, unless it is on one of them.
+    let handle = handle_corner(app).filter(|p| is_last_kept(app, p.row));
+    let half = handle.map(|p| {
+        let x = GUTTER + col_x(sheet, p.col + 1) - 8.0;
+        let half = el()
+            .absolute(x, top - 8.0)
+            .size(14.0, 8.0)
+            .clip_soft(0.0)
+            .child(
+                fill_handle(t, (8.0, 8.0))
+                    .key("fill-handle")
+                    .label("Fill handle"),
+            );
+        if p.col < cols {
+            half.sticky_left(x)
+        } else {
+            half
+        }
+    });
+    let (half_over, half_under) = match handle {
+        Some(p) if p.col < cols => (half, None),
+        _ => (None, half),
+    };
+    head = head
+        .children(half_under)
+        .children(kept_strip)
+        .children(half_over);
 
     let content = col()
         .key("sheet")
@@ -1112,6 +1265,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
             el().key("rows")
                 .size(GUTTER + width, height)
                 .child(body)
+                .children(kept)
                 .child(gutter),
         )
         .on_layout_tx(|s: &mut App, _, tx| {
@@ -1136,8 +1290,9 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .on_scroll_offset(move |at| scroll.set([at.offset[0].max(0.0), at.offset[1].max(0.0)]))
         .on_layout_tx(|s: &mut App, r, tx| {
             let same = s.viewport == r;
+            let kept = (kept_cols(s), kept_rows(s));
             s.viewport = r;
-            if same || band_covers(s) {
+            if same || (kept == (kept_cols(s), kept_rows(s)) && band_covers(s)) {
                 tx.live_only();
             } else {
                 s.band = band(s);

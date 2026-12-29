@@ -15,6 +15,7 @@ use crate::app::now_ms;
 use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
 use crate::engine::refs::Gone;
+use crate::engine::sheet::Frozen;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
@@ -36,8 +37,11 @@ const NAME_LIMIT: usize = 100;
 pub const SHEET_LIMIT: usize = 200;
 
 /// Whether a lone sheet has nothing the form for a single one can't say.
-fn is_plain(id: SheetId, name: &str, rules: &[Rule], filters: &[Filter]) -> bool {
-    id == FIRST && name == FIRST_NAME && rules.is_empty() && filters.is_empty()
+fn is_plain(id: SheetId, name: &str, rules: &[Rule], filters: &[Filter], frozen: Frozen) -> bool {
+    (id == FIRST && name == FIRST_NAME)
+        && rules.is_empty()
+        && filters.is_empty()
+        && frozen.is_none()
 }
 
 /// One sheet of a workbook, and how it's being looked at.
@@ -202,10 +206,15 @@ impl Doc {
 
     /// Whether it is saved in the form older versions can read.
     pub fn is_plain(&self) -> bool {
-        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, s.grid.rules(), s.grid.filters()))
+        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, s.grid.rules(), s.grid.filters(), s.grid.frozen))
     }
 
-    /// Whether any sheet has a filter, which takes the newest form.
+    /// Whether any sheet has frozen rows or columns, which takes the newest form.
+    pub fn has_frozen(&self) -> bool {
+        self.sheets.iter().any(|s| !s.grid.frozen.is_none())
+    }
+
+    /// Whether any sheet has a filter, which takes a newer form.
     pub fn has_filters(&self) -> bool {
         self.sheets.iter().any(|s| !s.grid.filters().is_empty())
     }
@@ -393,6 +402,8 @@ struct SavedSheet {
     rules: Vec<Rule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     filters: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Frozen::is_none")]
+    frozen: Frozen,
 }
 
 /// The form with a single sheet. A field it doesn't know means a newer version wrote it, and
@@ -421,6 +432,8 @@ const VERSION: u32 = 2;
 const WITH_RULES: u32 = 3;
 /// The same with filters.
 const WITH_FILTERS: u32 = 4;
+/// The same with frozen rows and columns.
+const WITH_FROZEN: u32 = 5;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -457,6 +470,7 @@ impl Saved {
                 .collect(),
             rules: s.grid.rules().to_vec(),
             filters: s.grid.filters().to_vec(),
+            frozen: s.grid.frozen,
         };
         Self {
             title: doc.title.clone(),
@@ -478,16 +492,18 @@ impl Saved {
                     cells: s.cells,
                     rules: Vec::new(),
                     filters: Vec::new(),
+                    frozen: Frozen::default(),
                 }],
             });
         }
         let s: Several = serde_json::from_str(json).ok()?;
         let ids: BTreeSet<SheetId> = s.sheets.iter().map(|s| s.id).collect();
         let names: BTreeSet<String> = s.sheets.iter().map(|s| s.name.to_lowercase()).collect();
-        let sound = (VERSION..=WITH_FILTERS).contains(&s.version)
+        let sound = (VERSION..=WITH_FROZEN).contains(&s.version)
             && (s.version >= WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
             && (s.version >= WITH_FILTERS || s.sheets.iter().all(|s| s.filters.is_empty()))
-            && s.sheets.iter().all(|s| are_sound(&s.filters))
+            && (s.version >= WITH_FROZEN || s.sheets.iter().all(|s| s.frozen.is_none()))
+            && (s.sheets.iter()).all(|s| are_sound(&s.filters) && s.frozen.is_sound())
             && (s.sheets.iter())
                 .all(|s| s.rules.len() <= RULE_LIMIT && s.rules.iter().all(Rule::is_sound))
             && !s.sheets.is_empty()
@@ -503,13 +519,15 @@ impl Saved {
 
     /// Whether the form for a single sheet holds all there is.
     fn is_single(&self) -> bool {
-        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, &s.rules, &s.filters))
+        matches!(&self.sheets[..], [s] if is_plain(s.id, &s.name, &s.rules, &s.filters, s.frozen))
     }
 
-    /// Versions from before there were rules or filters refuse the form that has them, rather
-    /// than drop them.
+    /// Versions from before there were rules, filters or frozen rows refuse the form that has
+    /// them, rather than drop them.
     fn version(&self) -> u32 {
-        if self.sheets.iter().any(|s| !s.filters.is_empty()) {
+        if self.sheets.iter().any(|s| !s.frozen.is_none()) {
+            WITH_FROZEN
+        } else if self.sheets.iter().any(|s| !s.filters.is_empty()) {
             WITH_FILTERS
         } else if self.sheets.iter().any(|s| !s.rules.is_empty()) {
             WITH_RULES
@@ -571,6 +589,7 @@ impl Saved {
                 grid.header = s.header;
                 grid.set_rules(s.rules);
                 grid.set_filters(s.filters);
+                grid.frozen = s.frozen;
                 for (col, w) in s.widths {
                     grid.set_width(col, w);
                 }
