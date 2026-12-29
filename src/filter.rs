@@ -91,7 +91,8 @@ impl App {
             Some(Keep::Lacks(s)) => (f.kind, f.text) = (Kind::Lacks, TextEdit::new(s)),
             Some(Keep::Between(from, to)) => {
                 f.kind = Kind::Between;
-                (f.text, f.to) = (TextEdit::new(from), TextEdit::new(to));
+                let end = |s: &str| TextEdit::new(self.retypable(s));
+                (f.text, f.to) = (end(&from), end(&to));
             }
         }
         self.filtering = f;

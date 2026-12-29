@@ -79,19 +79,26 @@ impl App {
         tx.instant();
     }
 
-    /// A cell's input as it is shown for editing. Saved dates have the month first, so where
-    /// typed ones have the day first, this has the year first.
+    /// A cell's input as it is shown for editing.
     pub fn editable(&self, p: Pos) -> String {
         let input = self.sheet().input(p);
+        match self.sheet().style(p).format {
+            Format::Text => input.to_string(),
+            _ => self.retypable(input),
+        }
+    }
+
+    /// Saved text as it is shown to be changed. Saved dates have the month first, so where typed
+    /// ones have the day first, this has the year first.
+    pub fn retypable(&self, saved: &str) -> String {
         if self.dates == Order::Day
-            && input.contains('/')
-            && self.sheet().style(p).format != Format::Text
+            && saved.contains('/')
             && let Some(date) =
-                date::parse(input.trim()).and_then(|n| date::pattern(n, "yyyy-mm-dd"))
+                date::parse(saved.trim()).and_then(|n| date::pattern(n, "yyyy-mm-dd"))
         {
             return date;
         }
-        input.to_string()
+        saved.to_string()
     }
 
     /// The entry being typed, when its cell is on the sheet on screen.
