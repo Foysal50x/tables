@@ -7,6 +7,7 @@ mod actions;
 mod agent;
 mod app;
 mod clean;
+mod commands;
 #[cfg(unix)]
 mod connect;
 mod edit;
@@ -78,74 +79,74 @@ fn leave(s: &mut App, tx: &mut Tx) {
 #[cfg(not(target_arch = "wasm32"))]
 fn menus() -> Vec<MenuItem<App>> {
     macro_rules! item {
-        ($menu:literal, $title:literal, $id:literal) => {
-            MenuItem::new($title, |s: &mut App, tx: &mut Tx| {
+        ($menu:literal, $id:literal) => {{
+            let (title, keys) = commands::named($id);
+            let item = MenuItem::new(title, |s: &mut App, tx: &mut Tx| {
                 s.command($id, tx);
             })
             .id($id)
-            .menu($menu)
-        };
-        ($menu:literal, $title:literal, $id:literal, $keys:literal) => {{
-            let item = item!($menu, $title, $id);
-            match $keys.parse::<Shortcut>() {
+            .menu($menu);
+            match keys.parse::<Shortcut>() {
                 Ok(keys) => item.key_equivalent(keys),
                 Err(_) => item,
             }
         }};
     }
     let items = vec![
-        item!("File", "New Table", "new", "cmd+n"),
-        item!("File", "New Sheet", "sheet-new", "cmd+shift+n"),
-        item!("File", "Import CSV…", "import", "cmd+o"),
-        item!("File", "Import CSV as Sheet…", "import-sheet"),
-        item!("File", "Add CSV Rows to Sheet…", "import-rows"),
-        item!("File", "Export CSV…", "export", "cmd+shift+e"),
+        item!("File", "new"),
+        item!("File", "sheet-new"),
+        item!("File", "import"),
+        item!("File", "import-sheet"),
+        item!("File", "import-rows"),
+        item!("File", "export"),
         #[cfg(target_os = "macos")]
-        item!("File", "Export PDF…", "export-pdf"),
+        item!("File", "export-pdf"),
         #[cfg(target_os = "macos")]
-        item!("File", "Print…", "print", "cmd+p"),
+        item!("File", "print"),
         MenuItem::separator().menu("File"),
-        item!("File", "Keep Tables in Folder…", "folder"),
-        item!("File", "Connect Claude or ChatGPT…", "agents"),
-        item!("Edit", "Paste Values", "paste-values", "cmd+shift+v"),
-        item!("Edit", "Paste Rows as Columns", "paste-turned"),
-        item!("Edit", "Find and Replace…", "find", "cmd+f"),
-        item!("Edit", "Find Next", "find-next", "cmd+g"),
-        item!("Edit", "Find Previous", "find-previous", "cmd+shift+g"),
-        item!("Format", "Bold", "bold", "cmd+b"),
-        item!("Format", "Italic", "italic", "cmd+i"),
+        item!("File", "folder"),
+        item!("File", "agents"),
+        item!("Edit", "paste-values"),
+        item!("Edit", "paste-turned"),
+        item!("Edit", "find"),
+        item!("Edit", "find-next"),
+        item!("Edit", "find-previous"),
+        item!("Format", "bold"),
+        item!("Format", "italic"),
         MenuItem::separator().menu("Format"),
-        item!("Format", "Automatic", "auto"),
-        item!("Format", "Number", "number"),
-        item!("Format", "Currency", "currency"),
-        item!("Format", "Percent", "percent"),
-        item!("Format", "Date", "date"),
-        item!("Format", "Checkbox", "checkbox"),
-        item!("Format", "Plain Text", "text"),
+        item!("Format", "auto"),
+        item!("Format", "number"),
+        item!("Format", "currency"),
+        item!("Format", "percent"),
+        item!("Format", "date"),
+        item!("Format", "checkbox"),
+        item!("Format", "text"),
         MenuItem::separator().menu("Format"),
-        item!("Format", "Highlight Cells…", "highlight"),
-        item!("Table", "Insert Row Above", "row-above"),
-        item!("Table", "Insert Row Below", "row-below"),
-        item!("Table", "Insert Column Before", "col-left"),
-        item!("Table", "Insert Column After", "col-right"),
+        item!("Format", "highlight"),
+        item!("Table", "row-above"),
+        item!("Table", "row-below"),
+        item!("Table", "col-left"),
+        item!("Table", "col-right"),
         MenuItem::separator().menu("Table"),
-        item!("Table", "Delete Rows", "delete-rows"),
-        item!("Table", "Delete Columns", "delete-cols"),
+        item!("Table", "delete-rows"),
+        item!("Table", "delete-cols"),
         MenuItem::separator().menu("Table"),
-        item!("Table", "Sort Ascending", "sort-up"),
-        item!("Table", "Sort Descending", "sort-down"),
-        item!("Table", "Fill Down", "fill-down", "cmd+d"),
-        item!("Table", "Fill Right", "fill-right", "cmd+r"),
-        item!("Table", "Clean Up…", "clean"),
-        item!("Table", "Summarize…", "summarize"),
+        item!("Table", "sort-up"),
+        item!("Table", "sort-down"),
+        item!("Table", "fill-down"),
+        item!("Table", "fill-right"),
+        item!("Table", "clean"),
+        item!("Table", "summarize"),
         MenuItem::separator().menu("Table"),
-        item!("Table", "Rename Sheet", "sheet-rename"),
-        item!("Table", "Duplicate Sheet", "sheet-duplicate"),
-        item!("Table", "Delete Sheet", "sheet-delete"),
-        item!("View", "Next Sheet", "sheet-next", "cmd+shift+]"),
-        item!("View", "Previous Sheet", "sheet-previous", "cmd+shift+["),
+        item!("Table", "sheet-rename"),
+        item!("Table", "sheet-duplicate"),
+        item!("Table", "sheet-delete"),
+        item!("View", "commands"),
         MenuItem::separator().menu("View"),
-        item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
+        item!("View", "sheet-next"),
+        item!("View", "sheet-previous"),
+        MenuItem::separator().menu("View"),
+        item!("View", "sidebar"),
     ];
     #[cfg(unix)]
     if cfg!(target_os = "macos") && update::ENABLED {
