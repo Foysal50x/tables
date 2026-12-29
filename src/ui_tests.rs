@@ -3738,3 +3738,23 @@ fn templates_add_up_and_take_what_is_typed() {
         }
     }
 }
+
+#[test]
+fn an_expense_added_to_the_template_counts_until_it_is_paid_back() {
+    let mut w = Window::open();
+    w.run("new-expenses");
+    w.frames(2);
+    let [list, sums] = [0, 1].map(|k| w.rt.state.doc().sheets[k].id);
+    let owed = |w: &mut Window, sheet| {
+        w.rt.update(|app, tx| app.show_sheet(sheet, tx));
+        w.shown("D7")
+    };
+    w.click_cell("C5");
+    w.keys("Meals\t10\t");
+    assert_eq!(owed(&mut w, sums), "46.5");
+    w.rt.update(|app, tx| app.show_sheet(list, tx));
+    w.click_cell("E5");
+    w.keys("yes\n");
+    assert_eq!(w.shown("E5"), "Yes");
+    assert_eq!(owed(&mut w, sums), "36.5");
+}

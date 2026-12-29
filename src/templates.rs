@@ -202,18 +202,22 @@ fn expenses(day: Day) -> Parts {
     let mut list = build(
         &[
             &["Date", "Paid To", "Category", "Amount", "Paid Back"],
-            &[&day(-6), "City Taxi", "Travel", "18", "TRUE"],
-            &[&day(-3), "Corner Café", "Meals", "24.5", "FALSE"],
-            &[&day(-1), "Paper Shop", "Office", "12", "FALSE"],
+            &[&day(-6), "City Taxi", "Travel", "18", "Yes"],
+            &[&day(-3), "Corner Café", "Meals", "24.5", "No"],
+            &[&day(-1), "Paper Shop", "Office", "12", "No"],
         ],
         &[112.0, 180.0, 112.0, 100.0, 92.0],
     );
     head(&mut list, 5);
     right(&mut list, 0, 0);
     right(&mut list, 3, 3);
-    list.restyle(area(4, 1, 4, 3), |st| st.format = Format::Checkbox);
-    list.restyle(area(4, 0, 4, 0), |st| st.align = Some(HAlign::Center));
-    list.set_checks(vec![dates(0), one_of(2, &kinds), numbers(3, "")]);
+    list.set_checks(vec![
+        dates(0),
+        one_of(2, &kinds),
+        numbers(3, ""),
+        // Not checkboxes: a row typed below has none, but a list is for the whole column.
+        one_of(4, &["Yes", "No"]),
+    ]);
     let sums = summary(
         &["Category", "Expenses", "Amount", "Still Owed"],
         &kinds,
@@ -221,7 +225,7 @@ fn expenses(day: Day) -> Parts {
             vec![
                 format!("=COUNTIF(Expenses!C:C,A{r})"),
                 format!("=SUMIF(Expenses!C:C,A{r},Expenses!D:D)"),
-                format!("=C{r}-SUMIFS(Expenses!D:D,Expenses!C:C,A{r},Expenses!E:E,TRUE)"),
+                format!("=C{r}-SUMIFS(Expenses!D:D,Expenses!C:C,A{r},Expenses!E:E,\"Yes\")"),
             ]
         },
         &["Total", "=SUM(B2:B6)", "=SUM(C2:C6)", "=SUM(D2:D6)"],
