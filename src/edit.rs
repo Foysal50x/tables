@@ -4,6 +4,7 @@
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::app::App;
+use crate::check;
 use crate::engine::date::{self, Order};
 use crate::engine::functions::{COMMON, FUNCTIONS, Function};
 use crate::engine::parse::{self, Tok};
@@ -11,6 +12,7 @@ use crate::engine::refs::{Reference, quoted};
 use crate::engine::{Format, Pos, Rect};
 use crate::grid;
 use crate::store::SheetId;
+use crate::ui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -33,6 +35,10 @@ pub struct Editing {
     point: (Pos, Pos),
     /// The highlighted completion.
     pub pick: usize,
+    /// The choice the arrows went to, of those the cell may hold.
+    pub choice: Option<usize>,
+    /// Why the entry can't be kept, until it changes.
+    pub trouble: Option<String>,
 }
 
 impl Place {
@@ -65,6 +71,8 @@ impl App {
             pointed: None,
             point: (pos, pos),
             pick: 0,
+            choice: None,
+            trouble: None,
         });
         grid::reveal(self, pos, tx);
         tx.focus(place.key(), false);
@@ -91,8 +99,15 @@ impl App {
         (self.editing.as_ref()).filter(|e| e.sheet == self.doc().sheet().id)
     }
 
-    /// Keeps what was typed. Without an edit in progress, does nothing.
+    /// Keeps what was typed, unless the cell may not hold it. Without an edit in progress, does
+    /// nothing.
     pub fn commit(&mut self, tx: &mut Tx) {
+        if let Some(why) = self.refused() {
+            let typed = self.input.text.trim().to_string();
+            self.cancel_edit(tx);
+            ui::tell(&format!("“{typed}” wasn’t kept."), &why);
+            return;
+        }
         let Some(e) = self.editing.take() else { return };
         self.look_back(e.sheet, tx);
         let text = tidy(&self.input.text, &self.doc().names());
@@ -228,10 +243,13 @@ impl App {
     /// Keys while a cell is being edited, before the text field sees them.
     pub fn edit_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         let options = self.completions();
+        let choices = self.choices();
+        let choice = self.choice(&choices);
         let can_point = self.can_point();
         let Some(e) = &mut self.editing else {
             return false;
         };
+        e.trouble = None;
         let pick = e.pick.min(options.len().saturating_sub(1));
         let arrow = grid::arrow(&ev.key);
         match &ev.key {
@@ -239,13 +257,28 @@ impl App {
             Key::Enter | Key::Tab if !options.is_empty() && !ev.mods.shift => {
                 self.complete(options[pick], tx)
             }
-            Key::Enter => {
+            Key::Enter | Key::Tab => {
+                if let Some(k) = choice {
+                    self.take_choice(&choices[k]);
+                }
+                if self.stays(tx) {
+                    return true;
+                }
                 self.commit(tx);
-                self.next_row(ev.mods.shift, tx);
+                if ev.key == Key::Enter {
+                    self.next_row(ev.mods.shift, tx);
+                } else {
+                    self.next_col(ev.mods.shift, tx);
+                }
             }
-            Key::Tab => {
-                self.commit(tx);
-                self.next_col(ev.mods.shift, tx);
+            Key::Down | Key::Up if !choices.is_empty() => {
+                let n = choices.len();
+                let to = match (&ev.key, choice) {
+                    (Key::Down, k) => k.map_or(0, |k| (k + 1) % n),
+                    (_, k) => (k.unwrap_or(0) + n - 1) % n,
+                };
+                e.choice = Some(to);
+                tx.scroll_into_view(check::choice_key(to));
             }
             Key::Down if !options.is_empty() => e.pick = (pick + 1) % options.len(),
             Key::Up if !options.is_empty() => e.pick = (pick + options.len() - 1) % options.len(),
@@ -266,17 +299,31 @@ impl App {
                     grid::reveal(self, to, tx);
                 } else if self.input.text.starts_with('=') {
                     return false;
-                } else {
+                } else if !self.stays(tx) {
                     self.commit(tx);
                     self.go(step, false, tx);
                 }
             }
             _ => {
                 e.pick = 0;
+                e.choice = None;
                 return false;
             }
         }
         true
+    }
+
+    /// Whether the entry stays open because the cell may not hold it, and says why.
+    fn stays(&mut self, tx: &mut Tx) -> bool {
+        let why = self.refused();
+        if let Some(why) = &why {
+            tx.announce(why.clone(), rune::LiveRegion::Assertive);
+        }
+        let stays = why.is_some();
+        if let Some(e) = &mut self.editing {
+            e.trouble = why;
+        }
+        stays
     }
 
     /// F4 steps the reference at the caret through `A1`, `$A$1`, `A$1`, `$A1`.

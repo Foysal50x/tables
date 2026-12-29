@@ -11,6 +11,7 @@ use rune_kit::{Kit, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Hold};
+use crate::check;
 use crate::edit::Place;
 use crate::engine::filter::Hidden;
 use crate::engine::refs::same_name;
@@ -617,6 +618,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             }
             if !cell.input.is_empty() && editing != Some(p) {
                 texts.push(cell_text(app, t, p, x, y, w));
+                texts.extend((app.broken.contains(&p)).then(|| check::mark(t, p, (x + w, y))));
             }
         }
         x += w;
@@ -684,6 +686,11 @@ fn over(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
         } else if (layer.rows.0..layer.rows.1).contains(&p.row) {
             out.push(fill_handle(t, at).key("fill-handle").label("Fill handle"));
         }
+    }
+    let active = app.sel().active;
+    if meets(layer, Rect::cell(active)) && app.can_choose() {
+        let corner = (col_x(app.sheet(), active.col + 1), layer.y(active.row));
+        out.push(check::opener(t, corner));
     }
     if let Some(e) = app.editing_here()
         && meets(layer, Rect::cell(e.pos))

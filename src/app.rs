@@ -1,6 +1,7 @@
 //! What the window shows, and the table-level things a person does: open, make, rename, undo.
 
 use std::cell::Cell as StdCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use rune::prefs::Prefs;
@@ -8,6 +9,7 @@ use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
+use crate::check::Checking;
 use crate::clean::Cleaning;
 use crate::commands::Commands;
 use crate::edit::{Editing, Place};
@@ -109,6 +111,7 @@ pub struct App {
     pub finder: Finder,
     pub commands: Commands,
     pub filtering: Filtering,
+    pub checking: Checking,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
     /// A highlight rule being made or changed, and the text it looks for.
@@ -120,6 +123,8 @@ pub struct App {
     pub summarizing: Option<Summarizing>,
     /// What the rules of the sheet on screen fill.
     pub marks: Marks,
+    /// The cells of the sheet on screen that hold what they may not.
+    pub broken: HashSet<Pos>,
     /// An earlier version of the open table, on screen in its place.
     pub viewing: Option<Viewing>,
     /// For what is answered later, by the browser or another thread.
@@ -217,6 +222,7 @@ impl App {
             finder: Finder::default(),
             commands: Commands::default(),
             filtering: Filtering::default(),
+            checking: Checking::default(),
             hidden: Hidden::default(),
             entered: None,
             importing: None,
@@ -225,6 +231,7 @@ impl App {
             summarizing: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
+            broken: HashSet::new(),
             viewing: None,
             #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
             handle: None,
@@ -305,6 +312,7 @@ impl App {
         self.cleaning = None;
         self.summarizing = None;
         self.filtering.open = false;
+        self.checking.open = false;
         self.entered = None;
         self.hold = None;
         self.tab_from = None;
@@ -374,6 +382,7 @@ impl App {
         let now = now_serial();
         self.book.run(&doc.book(), now);
         self.marks = Marks::new(&doc.sheet().grid, self.book.on(doc.active()), now);
+        self.broken = doc.sheet().grid.broken(self.book.on(doc.active()));
         self.refilter();
     }
 

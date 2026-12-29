@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 13] = [
+const UNREADABLE: [&str; 15] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1022,6 +1022,8 @@ const UNREADABLE: [&str; 13] = [
     include_str!("../fixtures/unreadable/filters-in-version-3.table"),
     include_str!("../fixtures/unreadable/two-filters-on-a-column.table"),
     include_str!("../fixtures/unreadable/frozen-in-version-4.table"),
+    include_str!("../fixtures/unreadable/checks-in-version-5.table"),
+    include_str!("../fixtures/unreadable/backward-check.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -3559,5 +3561,145 @@ mod freezing {
         let written = include_str!("../fixtures/v5/trip.table");
         let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
         assert_eq!(store::Saved::of(&doc).json(), written);
+    }
+}
+
+mod checks {
+    use super::*;
+    use crate::engine::check::{Allow, Check};
+    use crate::engine::{Rect, Splice};
+
+    /// Column A takes tea or milk, and column B numbers from 1 to 10. Both have a heading.
+    fn shop() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Kind\tPaid\nTea\t3\nMilk\t9\nTotal\t=SUM(B2:B3)");
+        w.frames(2);
+        let column = |c| Rect::new(Pos::new(c, 0), Pos::new(c, 99_999));
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                s.header = true;
+                let kinds = vec!["Tea".into(), "Milk".into(), "Green tea".into()];
+                s.set_checks(vec![
+                    Check {
+                        range: column(0),
+                        allow: Allow::OneOf(kinds),
+                    },
+                    Check {
+                        range: column(1),
+                        allow: Allow::Number("1".into(), "10".into()),
+                    },
+                ]);
+            });
+        });
+        w.frames(2);
+        w
+    }
+
+    #[test]
+    fn an_entry_that_is_not_allowed_stays_open_until_it_is() {
+        let mut w = shop();
+        w.click_cell("B2");
+        w.keys("30\n");
+        assert!(w.rt.state.editing.is_some());
+        assert!(w.rt.find("refused").is_some());
+        w.press(Key::Backspace, Mods::NONE);
+        w.keys("\n");
+        assert_eq!((w.input("B2"), w.selected()), ("3", "B3".into()));
+        // A press elsewhere ends it and leaves the cell as it was.
+        w.keys("12");
+        w.click_cell("D1");
+        assert_eq!((w.input("B3"), w.selected()), ("9", "D1".into()));
+        // The heading and a formula are fine.
+        w.click_cell("B1");
+        w.keys("Cost\n");
+        w.click_cell("B2");
+        w.keys("=2*3\n");
+        assert_eq!((w.input("B1"), w.input("B2")), ("Cost", "=2*3"));
+    }
+
+    #[test]
+    fn choices_are_picked_from_a_list() {
+        let mut w = shop();
+        w.click_cell("A2");
+        w.click("choose");
+        w.click("choice-1");
+        assert_eq!(w.input("A2"), "Milk");
+        // Typing finds one, spelled as in the list, and the arrows go to another.
+        w.click_cell("A5");
+        w.keys("te\n");
+        assert_eq!(w.input("A5"), "Tea");
+        w.keys("te");
+        w.press(Key::Down, Mods::NONE);
+        w.keys("\n");
+        assert_eq!(w.input("A6"), "Green tea");
+        // Return on an empty cell leaves it empty.
+        w.keys("\n\n");
+        assert_eq!((w.input("A7"), w.selected()), ("", "A8".into()));
+    }
+
+    #[test]
+    fn what_gets_in_another_way_is_marked() {
+        // The total in row 4 and its label aren't.
+        let mut w = shop();
+        assert!(w.rt.state.broken.is_empty(), "{:?}", w.rt.state.broken);
+        w.click_cell("A2");
+        w.rt.paste("Coffee\t30\ntea\t4/5/2026");
+        w.frames(2);
+        let mut broken: Vec<String> = w.rt.state.broken.iter().map(Pos::to_string).collect();
+        broken.sort();
+        assert_eq!(broken, ["A2", "B2", "B3"]);
+        assert!(w.rt.find("broken-A2").is_some());
+    }
+
+    #[test]
+    fn the_dialog_makes_changes_and_removes_a_check() {
+        let mut w = Window::blank();
+        w.keys("Tea\nMilk\nTea\n");
+        w.click_cell("A2");
+        w.run("check");
+        w.frames(2);
+        // It starts with what the column has, and Return begins the next choice.
+        w.click("check-choices");
+        w.press(Key::Down, Mods::CMD);
+        w.keys("\nJam\n4/5/2026");
+        w.click("check-save");
+        let check = w.rt.state.sheet().checks()[0].clone();
+        assert_eq!(check.range, Rect::new(Pos::new(0, 0), Pos::new(0, 99_999)));
+        assert_eq!(
+            check.allow,
+            Allow::OneOf(
+                ["Milk", "Tea", "Jam", "2026-04-05"]
+                    .map(String::from)
+                    .to_vec()
+            )
+        );
+        // Undo takes back removing it.
+        w.click_cell("A3");
+        w.run("check");
+        w.frames(2);
+        w.click("check-remove");
+        assert!(w.rt.state.sheet().checks().is_empty());
+        w.cmd('z');
+        assert_eq!(w.rt.state.sheet().checks(), [check]);
+    }
+
+    #[test]
+    fn checks_are_saved_in_a_form_of_their_own() {
+        let written = include_str!("../fixtures/v6/trip.table");
+        let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        assert_eq!(store::Saved::of(&doc).json(), written);
+        let mut s = doc.sheets[0].grid.clone();
+        s.splice(Splice {
+            cols: true,
+            at: 0,
+            count: 1,
+        });
+        s.splice(Splice {
+            cols: true,
+            at: 2,
+            count: -1,
+        });
+        let kinds: Vec<u32> = s.checks().iter().map(|c| c.range.min.col).collect();
+        assert_eq!(kinds, [1, 2]);
     }
 }
