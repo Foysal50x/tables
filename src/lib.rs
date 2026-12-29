@@ -6,6 +6,7 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+mod check;
 mod clean;
 mod commands;
 #[cfg(unix)]
@@ -138,6 +139,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "fill-right"),
         item!("Table", "filter"),
         item!("Table", "clear-filters"),
+        item!("Table", "check"),
         item!("Table", "freeze-rows"),
         item!("Table", "freeze-cols"),
         item!("Table", "unfreeze"),

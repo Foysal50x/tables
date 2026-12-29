@@ -58,16 +58,39 @@ impl End {
     }
 }
 
+/// Numbers or dates from one to another. At least one end isn't open.
+pub(super) struct Span {
+    from: Option<End>,
+    to: Option<End>,
+}
+
+impl Span {
+    pub fn parse(from: &str, to: &str) -> Option<Self> {
+        let (from, to) = (End::parse(from).ok()?, End::parse(to).ok()?);
+        (from.is_some() || to.is_some()).then_some(Self { from, to })
+    }
+
+    pub fn has(&self, n: f64) -> bool {
+        self.from.as_ref().is_none_or(|e| e.compare(n).is_ge())
+            && self.to.as_ref().is_none_or(|e| e.compare(n).is_le())
+    }
+
+    /// Whether it ends before it begins, and so has nothing in it.
+    pub fn is_backward(&self) -> bool {
+        match (&self.from, &self.to) {
+            (Some(from), Some(to)) => to.limit.compare(&from.limit).is_lt(),
+            _ => false,
+        }
+    }
+}
+
 impl Keep {
     /// Whether it makes sense.
     pub fn is_sound(&self) -> bool {
         match self {
             Self::Except(values) => !values.is_empty(),
             Self::Contains(text) | Self::Lacks(text) => !text.trim().is_empty(),
-            Self::Between(from, to) => match (End::parse(from), End::parse(to)) {
-                (Ok(from), Ok(to)) => from.is_some() || to.is_some(),
-                _ => false,
-            },
+            Self::Between(from, to) => Span::parse(from, to).is_some(),
         }
     }
 
@@ -84,13 +107,9 @@ impl Keep {
                     .collect()
             }
             Self::Between(from, to) => {
-                let (from, to) = (End::parse(from), End::parse(to));
-                let (from, to) = (from.unwrap_or(None), to.unwrap_or(None));
+                let span = Span::parse(from, to);
                 all.filter(|row| match results.value(Pos::new(col, *row)) {
-                    Value::Num(n) => {
-                        from.as_ref().is_some_and(|e| e.compare(n).is_lt())
-                            || to.as_ref().is_some_and(|e| e.compare(n).is_gt())
-                    }
+                    Value::Num(n) => span.as_ref().is_some_and(|s| !s.has(n)),
                     _ => true,
                 })
                 .collect()
@@ -214,7 +233,7 @@ impl Hidden {
 }
 
 /// The rows a filter looks at: below a kept heading, and above a total that closes the sheet.
-fn filterable(sheet: &Sheet) -> (u32, u32) {
+pub(super) fn filterable(sheet: &Sheet) -> (u32, u32) {
     let cols = sheet.used().0;
     // Not `used`, which counts rows below the total that only have a style.
     let filled = (sheet.cells().iter()).filter(|(_, c)| !c.input.is_empty());

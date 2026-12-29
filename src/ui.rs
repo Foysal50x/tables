@@ -9,6 +9,7 @@ use rune_kit::{DialogMetrics, Kit, Menu, MenuMetrics, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Paste, Popover, now_ms, now_serial};
+use crate::check;
 use crate::clean;
 use crate::commands;
 use crate::edit::Place;
@@ -101,6 +102,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     summarize::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
     filter::dialog(app, &t, &kit, &mut layer);
+    check::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();
@@ -1209,6 +1211,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 .pr(14.0),
         );
     }
+    bar = bar.children(check::status(app, t));
     bar = bar.children(filter::status(app, t));
     col()
         .w_full()
@@ -1288,6 +1291,36 @@ fn assist(app: &App, t: &Theme) -> Option<El> {
     } else {
         Place::Bar.key()
     };
+    if let Some(why) = app.editing.as_ref()?.trouble.clone() {
+        return Some(
+            panel(t)
+                .key("refused")
+                .role("status")
+                .anchored(anchor, Side::Bottom, Align::Start, 6.0)
+                .inert()
+                .px(10.0)
+                .py(7.0)
+                .radius(8.0)
+                .instant_changes()
+                .child(
+                    (text(why).font(font(12.0, 400.0)).color(t.danger))
+                        .wrap()
+                        .max_w(320.0),
+                ),
+        );
+    }
+    let choices = app.choices();
+    if !choices.is_empty() {
+        return Some(
+            panel(t)
+                .key("choices")
+                .role("listbox")
+                .label("Choices")
+                .anchored(anchor, Side::Bottom, Align::Start, 6.0)
+                .instant_changes()
+                .child(check::list(app, t, choices)),
+        );
+    }
     let options = app.completions();
     if options.is_empty() {
         let f = app.signature()?;

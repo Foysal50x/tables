@@ -139,6 +139,10 @@ impl App {
         if tx.text_focused() || self.editing.is_some() {
             return false;
         }
+        if ev.key == Key::Down && ev.mods.alt && self.can_choose() {
+            self.begin_edit(Place::Cell, None, tx);
+            return true;
+        }
         if let Some(step) = grid::arrow(&ev.key) {
             if cmd {
                 self.jump(step, shift, tx);
@@ -205,6 +209,7 @@ impl App {
             || self.summarizing.is_some()
             || self.commands.open
             || self.filtering.open
+            || self.checking.open
     }
 
     /// Whether a command does something while an earlier version is on screen.
@@ -371,6 +376,7 @@ impl App {
             "highlight" => self.open_highlight(),
             "filter" => self.open_filter(self.sel().active.col),
             "clear-filters" => self.clear_filters(tx),
+            "check" => self.open_check(),
             "freeze-rows" => self.freeze(false, tx),
             "freeze-cols" => self.freeze(true, tx),
             "unfreeze" => self.change(tx, |s| s.frozen = Frozen::default()),
@@ -969,6 +975,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("", ""),
             ("filter", "Filter…"),
             ("highlight", "Highlight Cells…"),
+            ("check", "Allowed Values…"),
         ],
     );
     add(

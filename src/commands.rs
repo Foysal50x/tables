@@ -82,6 +82,7 @@ const ALL: &[Named] = &[
     ("max", "Maximum", ""),
     ("filter", "Filter…", ""),
     ("clear-filters", "Clear Filters", ""),
+    ("check", "Allowed Values…", ""),
     ("freeze-rows", "Freeze Up to Selected Row", ""),
     ("freeze-cols", "Freeze Up to Selected Column", ""),
     ("unfreeze", "Unfreeze Rows and Columns", ""),

@@ -11,6 +11,7 @@ use rune_kit::{Kit, ScrollBar};
 
 use crate::actions;
 use crate::app::{App, Hold};
+use crate::check;
 use crate::edit::Place;
 use crate::engine::filter::Hidden;
 use crate::engine::refs::same_name;
@@ -61,7 +62,8 @@ fn kept_rows(app: &App) -> u32 {
     let sheet = app.sheet();
     let header = u32::from(sheet.header);
     let room = ((app.viewport[3] - HEAD_H - ROOM.1) / ROW_H).max(0.0) as u32;
-    let frozen = app.hidden.place(sheet.frozen.rows);
+    // A saved table can name more than the sheet has.
+    let frozen = app.hidden.place(sheet.frozen.rows.min(sheet.rows()));
     frozen.min(room).max(header)
 }
 
@@ -69,7 +71,8 @@ fn kept_rows(app: &App) -> u32 {
 fn kept_cols(app: &App) -> u32 {
     let room = app.viewport[2] - GUTTER - ROOM.0;
     let mut edge = 0.0;
-    let wide = (0..app.sheet().frozen.cols).take_while(|c| {
+    let frozen = app.sheet().frozen.cols.min(app.sheet().cols());
+    let wide = (0..frozen).take_while(|c| {
         edge += app.sheet().width(*c);
         edge <= room
     });
@@ -615,6 +618,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             }
             if !cell.input.is_empty() && editing != Some(p) {
                 texts.push(cell_text(app, t, p, x, y, w));
+                texts.extend((app.broken.contains(&p)).then(|| check::mark(t, p, (x + w, y))));
             }
         }
         x += w;
@@ -682,6 +686,11 @@ fn over(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
         } else if (layer.rows.0..layer.rows.1).contains(&p.row) {
             out.push(fill_handle(t, at).key("fill-handle").label("Fill handle"));
         }
+    }
+    let active = app.sel().active;
+    if meets(layer, Rect::cell(active)) && app.can_choose() {
+        let corner = (col_x(app.sheet(), active.col + 1), layer.y(active.row));
+        out.push(check::opener(t, corner));
     }
     if let Some(e) = app.editing_here()
         && meets(layer, Rect::cell(e.pos))

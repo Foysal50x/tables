@@ -46,7 +46,7 @@ pub enum Limit {
     Column(u32),
 }
 
-mod corners {
+pub(super) mod corners {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use super::{Pos, Rect};

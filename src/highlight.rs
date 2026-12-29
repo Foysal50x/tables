@@ -83,14 +83,7 @@ impl App {
     /// Starts a rule for the selected cells, or for the whole column when only one is selected.
     pub fn open_highlight(&mut self) {
         let (sheet, r) = (self.sheet(), self.sel().rect());
-        let mut range = r;
-        let is_all = |min: u32, max: u32, count: u32| min == 0 && max + 1 >= count;
-        if r.is_single() || is_all(r.min.row, r.max.row, sheet.rows()) {
-            (range.min.row, range.max.row) = (0, MAX_ROWS - 1);
-        }
-        if is_all(r.min.col, r.max.col, sheet.cols()) {
-            range.max.col = MAX_COLS - 1;
-        }
+        let range = self.widened();
         // The first value says what kind is likely.
         let first = r.min.row.max(u32::from(sheet.header));
         let values = self.calc().values();
@@ -114,6 +107,21 @@ impl App {
             old: None,
             trouble: None,
         });
+    }
+
+    /// The selected cells, or the whole column when only one is. What is selected to the sheet's
+    /// end goes on to the last row or column a sheet can have.
+    pub fn widened(&self) -> Rect {
+        let (sheet, r) = (self.sheet(), self.sel().rect());
+        let mut range = r;
+        let is_all = |min: u32, max: u32, count: u32| min == 0 && max + 1 >= count;
+        if r.is_single() || is_all(r.min.row, r.max.row, sheet.rows()) {
+            (range.min.row, range.max.row) = (0, MAX_ROWS - 1);
+        }
+        if is_all(r.min.col, r.max.col, sheet.cols()) {
+            range.max.col = MAX_COLS - 1;
+        }
+        range
     }
 
     /// Puts a rule the sheet has into the dialog, to change it.

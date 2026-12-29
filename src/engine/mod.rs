@@ -1,6 +1,7 @@
 //! The spreadsheet itself: values, formulas, and edits. Nothing here knows about the UI.
 
 pub mod append;
+pub mod check;
 pub mod clean;
 pub mod date;
 pub mod delimited;
