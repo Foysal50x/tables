@@ -1,4 +1,5 @@
 use super::date;
+use super::filter::Hidden;
 use super::functions::FUNCTIONS;
 use super::*;
 
@@ -465,7 +466,7 @@ fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
 fn filling_continues_sequences() {
     let filled = |cells: &[(&str, &str)], src: &str, dst: &str| {
         let mut s = sheet(cells);
-        s.fill(rect(src), rect(dst));
+        s.fill(rect(src), rect(dst), &Hidden::default());
         rect(dst)
             .iter()
             .map(|p| calc(&s).display(&s, p))
@@ -788,9 +789,15 @@ mod currencies {
             assert_eq!(cell(&s, p), shown, "{p}");
         }
         let c = calc(&s);
-        assert_eq!(c.summary(rect("A1:B1")).format, Format::Auto);
-        assert_eq!(c.summary(rect("A1:A2")).format, money("EUR"));
-        assert_eq!(c.summary(rect("A1:C1")).sum, 15.0);
+        assert_eq!(
+            c.summary(rect("A1:B1"), &Hidden::default()).format,
+            Format::Auto
+        );
+        assert_eq!(
+            c.summary(rect("A1:A2"), &Hidden::default()).format,
+            money("EUR")
+        );
+        assert_eq!(c.summary(rect("A1:C1"), &Hidden::default()).sum, 15.0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! The tables a new user finds, chosen to show what the app is for.
 
+use crate::engine::filter::Hidden;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint};
 use crate::store::Doc;
 
@@ -277,8 +278,8 @@ fn mortgage() -> Sheet {
         &rows,
         &[140.0, 112.0, 36.0, 68.0, 100.0, 100.0, 100.0, 116.0],
     );
-    s.fill(area(3, 1, 3, 2), area(3, 1, 3, 24));
-    s.fill(area(4, 2, 7, 2), area(4, 2, 7, 24));
+    s.fill(area(3, 1, 3, 2), area(3, 1, 3, 24), &Hidden::default());
+    s.fill(area(4, 2, 7, 2), area(4, 2, 7, 24), &Hidden::default());
     let bold = |st: &mut Style| {
         st.bold = true;
         st.fill = Some(Tint::Gray);

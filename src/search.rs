@@ -183,6 +183,9 @@ impl App {
             return;
         }
         self.show_sheet(sheet, tx);
+        if self.hidden.has(pos.row) && !self.offer_to_clear_filters(tx) {
+            return;
+        }
         self.select(pos, pos);
         grid::reveal(self, pos, tx);
         tx.blur();

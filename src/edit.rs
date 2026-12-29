@@ -98,6 +98,7 @@ impl App {
         let text = tidy(&self.input.text, &self.doc().names());
         if text != self.editable(e.pos) {
             let dates = self.dates;
+            self.entered = Some(e.pos.row);
             self.change(tx, |s| s.enter_typed(e.pos, &text, dates));
         }
         tx.blur();
@@ -260,8 +261,7 @@ impl App {
                 if can_point {
                     let continuing = e.pointed.is_some();
                     let (a, b) = if continuing { e.point } else { (e.pos, e.pos) };
-                    let sheet = self.sheet();
-                    let to = grid::step(sheet, b, step);
+                    let to = grid::step(self, b, step);
                     self.point_at(if ev.mods.shift && continuing { a } else { to }, to, tx);
                     grid::reveal(self, to, tx);
                 } else if self.input.text.starts_with('=') {

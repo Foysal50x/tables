@@ -118,7 +118,8 @@ pub fn lay_out(app: &App) -> Result<Pages, String> {
     let runs = runs(&widths, room / scale);
     let head = u32::from(sheet.header);
     let fit = ((h - 2.0 * MARGIN - FOOT) / (ROW_H * scale)) as u32 - head;
-    let sheets = (rows - head).div_ceil(fit).max(1);
+    let shown: Vec<u32> = app.hidden.within((head, rows)).collect();
+    let sheets = (shown.len() as u32).div_ceil(fit).max(1);
     let count = runs.len() * sheets as usize;
     if count > PAGE_LIMIT {
         return Err(format!(
@@ -131,8 +132,8 @@ pub fn lay_out(app: &App) -> Result<Pages, String> {
     let mut pages = Vec::with_capacity(count);
     for run in runs {
         for k in 0..sheets {
-            let from = head + k * fit;
-            let rows: Vec<u32> = (0..head).chain(from..rows.min(from + fit)).collect();
+            let on_page = shown.iter().skip((k * fit) as usize).take(fit as usize);
+            let rows: Vec<u32> = (0..head).chain(on_page.copied()).collect();
             let mut page = page(app, run, &rows, scale);
             if count > 1 {
                 let foot = |text, align| Item::Text {

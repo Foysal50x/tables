@@ -4,6 +4,8 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 
 use crate::app::{App, Clip, Paste, Popover};
 use crate::edit::Place;
+use crate::engine::filter::Hidden;
+use crate::engine::refs::Gone;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS};
 use crate::engine::value::{self, Money};
 use crate::engine::{
@@ -53,11 +55,7 @@ impl App {
     /// Moves the active cell, or the selection's far corner when extending.
     pub fn go(&mut self, step: (i32, i32), extend: bool, tx: &mut Tx) {
         let sel = self.sel();
-        let to = grid::step(
-            self.sheet(),
-            if extend { sel.far } else { sel.active },
-            step,
-        );
+        let to = grid::step(self, if extend { sel.far } else { sel.active }, step);
         self.select(if extend { sel.active } else { to }, to);
         self.tab_from = None;
         grid::reveal(self, to, tx);
@@ -69,11 +67,11 @@ impl App {
         let sheet = self.sheet();
         let filled = |p: Pos| !sheet.input(p).is_empty();
         let mut p = if extend { sel.far } else { sel.active };
-        let first = grid::step(sheet, p, step);
+        let first = grid::step(self, p, step);
         let within = filled(p) && filled(first);
         p = first;
         loop {
-            let next = grid::step(sheet, p, step);
+            let next = grid::step(self, p, step);
             if next == p || (within && !filled(next)) || (!within && filled(p)) {
                 break;
             }
@@ -192,7 +190,8 @@ impl App {
             tx.announce("A formula decides this checkbox.", rune::LiveRegion::Polite);
             return;
         };
-        self.change(tx, |s| s.check(r, !on));
+        let parts = self.in_view(r);
+        self.change(tx, |s| parts.iter().for_each(|r| s.check(*r, !on)));
         let said = if on { "Unchecked." } else { "Checked." };
         tx.announce(said, rune::LiveRegion::Polite);
     }
@@ -203,6 +202,7 @@ impl App {
             || self.cleaning.is_some()
             || self.summarizing.is_some()
             || self.commands.open
+            || self.filtering.open
     }
 
     /// Whether a command does something while an earlier version is on screen.
@@ -275,7 +275,8 @@ impl App {
             at,
             count,
         };
-        let (w, h) = (i64::from(r.cols()), i64::from(r.rows()));
+        let shown = self.hidden.within((r.min.row, r.max.row + 1)).count();
+        let (w, h) = (i64::from(r.cols()), shown as i64);
         match id {
             "new" => self.new_doc("", vec![NamedSheet::first(Default::default())], tx),
             "find" => self.open_find(tx),
@@ -292,8 +293,11 @@ impl App {
             "paste" => tx.request_paste(),
             "paste-values" => Self::read_and_paste(Paste::Values, tx),
             "paste-turned" => Self::read_and_paste(Paste::Turned, tx),
-            "clear" => self.change(tx, |s| s.clear(r)),
-            "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
+            "clear" => {
+                let parts = self.in_view(r);
+                self.change(tx, |s| parts.iter().for_each(|r| s.clear(*r)));
+            }
+            "clear-style" => self.restyle(tx, |st| *st = Style::default()),
             "select-all" => {
                 let last = Pos::new(self.sheet().cols() - 1, self.sheet().rows() - 1);
                 self.select(Pos::new(0, 0), last);
@@ -323,7 +327,15 @@ impl App {
             "col-left" => self.splice(cols(r.min.col, w), tx),
             "col-right" => self.splice(cols(r.max.col + 1, w), tx),
             "delete-rows" => {
-                self.splice(rows(r.min.row, -h), tx);
+                if self.hidden.meets(r) {
+                    let gone: Vec<u32> = self.hidden.within((r.min.row, r.max.row + 1)).collect();
+                    let k = self.doc().active();
+                    self.edit_at(self.open, self.doc().sheet().id, tx, |doc| {
+                        doc.remove_rows(k, &Gone::new(&gone));
+                    });
+                } else {
+                    self.splice(rows(r.min.row, -h), tx);
+                }
                 let active = self.sel().active;
                 self.select(
                     Pos::new(active.col, r.min.row),
@@ -355,6 +367,8 @@ impl App {
             "commands" => self.open_commands(),
             "versions" => self.open_versions(tx),
             "highlight" => self.open_highlight(),
+            "filter" => self.open_filter(self.sel().active.col),
+            "clear-filters" => self.clear_filters(tx),
             "clean" => self.open_clean(),
             "summarize" => self.open_summarize(),
             "duplicate" => {
@@ -400,8 +414,16 @@ impl App {
     }
 
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
-        let r = self.sel().rect();
-        self.change(tx, |s| s.restyle(r, f));
+        let parts = self.in_view(self.sel().rect());
+        self.change(tx, |s| parts.iter().for_each(|r| s.restyle(*r, &f)));
+    }
+
+    /// The parts of a selection that filters leave in view. What is done to it stays off the rest.
+    fn in_view(&self, r: Rect) -> Vec<Rect> {
+        if !self.hidden.meets(r) {
+            return vec![r];
+        }
+        self.hidden.parts(self.sheet().trim(r))
     }
 
     fn align(&mut self, a: HAlign, tx: &mut Tx) {
@@ -459,11 +481,9 @@ impl App {
     fn fill_edge(&mut self, down: bool, tx: &mut Tx) {
         let r = self.sel().rect();
         let (src, dst) = if down {
-            let top = if r.rows() == 1 {
-                r.min.row.saturating_sub(1)
-            } else {
-                r.min.row
-            };
+            let place = self.hidden.place(r.min.row);
+            let above = u32::from(r.rows() == 1);
+            let top = self.hidden.at(place.saturating_sub(above));
             let row = |a, b| Rect::new(Pos::new(r.min.col, a), Pos::new(r.max.col, b));
             (row(top, top), row(top, r.max.row))
         } else {
@@ -475,20 +495,31 @@ impl App {
             let col = |a, b| Rect::new(Pos::new(a, r.min.row), Pos::new(b, r.max.row));
             (col(left, left), col(left, r.max.col))
         };
-        self.change(tx, |s| s.fill(src, dst));
+        let hidden = self.hidden.clone();
+        self.change(tx, |s| s.fill(src, dst, &hidden));
     }
 
     /// Totals the selection beneath it, or starts a total of the numbers above the active cell.
     fn total(&mut self, id: &str, tx: &mut Tx) {
         let name = id.to_uppercase();
         let r = self.sheet().trim(self.sel().rect());
-        let numbers = self.calc().summary(r).numbers;
+        let numbers = self.calc().summary(r, &Hidden::default()).numbers;
         if !r.is_single() && numbers > 0 {
             let row = r.max.row + 1;
+            if self.hidden.has(row) {
+                ui::tell(
+                    "The row below is hidden by a filter.",
+                    "The total would replace what is in it. Clear the filters first.",
+                );
+                return;
+            }
             let cols: Vec<u32> = (r.min.col..=r.max.col)
                 .filter(|c| {
                     self.calc()
-                        .summary(Rect::new(Pos::new(*c, r.min.row), Pos::new(*c, r.max.row)))
+                        .summary(
+                            Rect::new(Pos::new(*c, r.min.row), Pos::new(*c, r.max.row)),
+                            &Hidden::default(),
+                        )
                         .numbers
                         > 0
                 })
@@ -520,17 +551,30 @@ impl App {
 
     fn copy(&mut self, cut: bool, tx: &mut Tx) {
         let rect = self.sheet().trim(self.sel().rect());
-        let rows = (rect.min.row..=rect.max.row).map(|r| {
+        if cut && self.hidden.meets(rect) {
+            ui::tell(
+                "Some of these rows are hidden by a filter.",
+                "Copy them instead, or clear the filters first.",
+            );
+            return;
+        }
+        let in_view: Vec<u32> = (self.hidden)
+            .within((rect.min.row, rect.max.row + 1))
+            .collect();
+        let places = || {
+            (in_view.iter())
+                .flat_map(|row| (rect.min.col..=rect.max.col).map(|col| Pos::new(col, *row)))
+        };
+        let rows = in_view.iter().map(|&r| {
             (rect.min.col..=rect.max.col)
                 .map(|c| self.calc().display(self.sheet(), Pos::new(c, r)))
                 .collect()
         });
         let text = delimited::write(rows, '\t');
-        let cells = rect
-            .iter()
+        let cells = places()
             .map(|p| self.sheet().cell(p).cloned().unwrap_or_default())
             .collect();
-        let values = (rect.iter())
+        let values = places()
             .map(|p| {
                 (self.sheet().cell(p)).map_or_else(Cell::default, |c| {
                     paste::value_only(c, self.calc().values().get(&p))
@@ -550,6 +594,7 @@ impl App {
             rect,
             cells,
             values,
+            rows: in_view,
             cut,
         });
     }
@@ -578,6 +623,8 @@ impl App {
         // A copy pastes again and again; a cut moves its cells once. Only all of a cell can move,
         // so a cut waits for that and its cells are copied until then.
         self.clip = clip.clone().filter(|c| !c.cut || how != Paste::All);
+        // Rows copied from between hidden ones are no rectangle to turn, so what they show is.
+        let clip = clip.filter(|c| how != Paste::Turned || c.rows.len() as u32 == c.rect.rows());
         let landed = if let (Some(c), Paste::Turned) = (&clip, how) {
             match self.paste_turned(c, at.min, tx) {
                 Some(dst) => dst,
@@ -587,16 +634,23 @@ impl App {
             if how == Paste::Values {
                 (c.cut, c.cells) = (false, std::mem::take(&mut c.values));
             }
-            let (w, h) = (c.rect.cols(), c.rect.rows());
+            let (w, h) = (c.rect.cols(), c.rows.len() as u32);
             // A copy repeats to fill a selection that is a multiple of its size.
             let dst = self.sheet().trim(at);
-            let tiles = !c.cut && dst.cols().is_multiple_of(w) && dst.rows().is_multiple_of(h);
-            let max = if tiles {
-                dst.max
-            } else {
-                Pos::new(at.min.col + w - 1, at.min.row + h - 1)
-            };
-            let dst = Rect::new(at.min, max);
+            let tall = self.hidden.within((dst.min.row, dst.max.row + 1)).count() as u32;
+            let tiles = !c.cut && dst.cols().is_multiple_of(w) && tall.is_multiple_of(h);
+            let (wide, tall) = if tiles { (dst.cols(), tall) } else { (w, h) };
+            let rows: Vec<u32> = self.hidden.from(at.min.row).take(tall as usize).collect();
+            let last = rows.last().map_or(at.min.row, |row| *row);
+            let dst = Rect::new(at.min, Pos::new(at.min.col + wide - 1, last));
+            if c.cut && (self.hidden.meets(dst) || self.hides_source(&c)) {
+                ui::tell(
+                    "Some of the rows are hidden by a filter.",
+                    "Cells that were cut move together. Clear the filters first.",
+                );
+                self.clip = Some(c);
+                return;
+            }
             let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
             let (from, to) = (self.doc().position(c.sheet), self.doc().active());
             self.edit_at(self.open, self.doc().sheet().id, tx, |doc| {
@@ -612,13 +666,16 @@ impl App {
                     i64::from(dst.min.row) - i64::from(src.min.row),
                 );
                 let s = &mut doc.sheets[to].grid;
-                for p in dst.iter() {
-                    let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
+                let places = (rows.iter().enumerate())
+                    .flat_map(|(k, row)| (dst.min.col..=dst.max.col).map(move |c| (k, c, *row)));
+                for (k, col, row) in places {
+                    let p = Pos::new(col, row);
+                    let (dc, dr) = ((p.col - dst.min.col) % w, k as u32 % h);
                     let mut cell = cells[(dr * w + dc) as usize].clone();
                     if cell.is_formula() && !cut {
                         let (dcol, drow) = (
                             i64::from(p.col) - i64::from(src.min.col + dc),
-                            i64::from(p.row) - i64::from(src.min.row + dr),
+                            i64::from(p.row) - i64::from(c.rows[dr as usize]),
                         );
                         cell.input =
                             crate::engine::parse::shift_input(&cell.input, dcol, drow).into();
@@ -656,14 +713,22 @@ impl App {
             let w = rows.iter().map(Vec::len).max().unwrap_or(1) as u32;
             // One copied value fills the whole selection.
             let single = rows.len() == 1 && w == 1;
+            let onto: Vec<u32> = self.hidden.from(at.min.row).take(rows.len()).collect();
             let dst = if single {
                 self.sheet().trim(at)
             } else {
                 Rect::new(
                     at.min,
-                    Pos::new(at.min.col + w - 1, at.min.row + rows.len() as u32 - 1),
+                    Pos::new(
+                        at.min.col + w - 1,
+                        onto.last().map_or(at.min.row, |row| *row),
+                    ),
                 )
             };
+            if how == Paste::Turned && !single && self.hidden.meets(dst) {
+                tell_hidden();
+                return;
+            }
             let dates = self.dates;
             let enter = |s: &mut Sheet, p: Pos, input: &str| {
                 if how == Paste::Values && input.starts_with('=') {
@@ -673,14 +738,16 @@ impl App {
                     s.enter_typed(p, input, dates);
                 }
             };
+            let parts = self.hidden.parts(dst);
             self.change(tx, |s| {
                 if single {
-                    dst.iter().for_each(|p| enter(s, p, &rows[0][0]));
+                    let places = parts.iter().flat_map(Rect::iter);
+                    places.for_each(|p| enter(s, p, &rows[0][0]));
                     return;
                 }
-                for (r, row) in rows.iter().enumerate() {
+                for (r, row) in onto.iter().zip(&rows) {
                     for (c, input) in row.iter().enumerate() {
-                        let p = Pos::new(dst.min.col + c as u32, dst.min.row + r as u32);
+                        let p = Pos::new(dst.min.col + c as u32, *r);
                         enter(s, p, input);
                     }
                 }
@@ -690,10 +757,24 @@ impl App {
         self.select(landed.min, landed.max);
     }
 
+    /// Whether a filter set since cells were cut hides any of them.
+    fn hides_source(&self, c: &Clip) -> bool {
+        let doc = self.doc();
+        let Some(k) = doc.position(c.sheet).filter(|_| c.doc == doc.id) else {
+            return false;
+        };
+        Hidden::new(&doc.sheets[k].grid, self.book.on(k), None).meets(c.rect)
+    }
+
     /// Pastes copied cells with rows as columns. `None` when they don't fit and stay out.
     fn paste_turned(&mut self, c: &Clip, to: Pos, tx: &mut Tx) -> Option<Rect> {
         let (w, h) = (c.rect.cols(), c.rect.rows());
         if !fits(to, h as usize, w as usize) {
+            return None;
+        }
+        let dst = Rect::new(to, Pos::new(to.col + h - 1, to.row + w - 1));
+        if self.hidden.meets(dst) {
+            tell_hidden();
             return None;
         }
         // The cells a formula goes on reading are on the sheet it came from.
@@ -710,7 +791,7 @@ impl App {
                 s.put(paste::turned(p, c.rect, to), cell);
             }
         });
-        Some(Rect::new(to, Pos::new(to.col + h - 1, to.row + w - 1)))
+        Some(dst)
     }
 
     /// The table as shown, for other spreadsheets.
@@ -750,6 +831,14 @@ impl App {
             }
         });
     }
+}
+
+/// Says why rows can't be pasted as columns over hidden ones.
+fn tell_hidden() {
+    ui::tell(
+        "Some of the rows here are hidden by a filter.",
+        "Clear the filters first, or paste somewhere else.",
+    );
 }
 
 /// Whether so many columns and rows fit from `at` on, or the person wants the part that does.
@@ -803,10 +892,11 @@ pub fn cell_menu(app: &App) -> PopupMenu {
         return add(PopupMenu::new(), &[("copy", "Copy")]);
     }
     let r = app.sel().rect();
-    let rows = if r.rows() == 1 {
+    let count = app.hidden.within((r.min.row, r.max.row + 1)).count();
+    let rows = if count == 1 {
         "Delete Row".into()
     } else {
-        format!("Delete {} Rows", r.rows())
+        format!("Delete {count} Rows")
     };
     let cols = if r.cols() == 1 {
         "Delete Column".into()
@@ -833,6 +923,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
         add_sorts(m, app),
         &[
             ("", ""),
+            ("filter", "Filter…"),
             ("highlight", "Highlight Cells…"),
             ("clear", "Clear Contents"),
             ("clear-style", "Clear Formatting"),
@@ -888,6 +979,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("commands", "Find a Command…"))
         .item(PopupItem::new("find", "Find and Replace…"))
         .item(PopupItem::new("highlight", "Highlight Cells…"))
+        .item(PopupItem::new("filter", "Filter…"))
         .item(PopupItem::new("clean", "Clean Up…"))
         .item(PopupItem::new("summarize", "Summarize…"))
         .separator();

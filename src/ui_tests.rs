@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 10] = [
+const UNREADABLE: [&str; 12] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1019,6 +1019,8 @@ const UNREADABLE: [&str; 10] = [
     include_str!("../fixtures/unreadable/rules-in-version-2.table"),
     include_str!("../fixtures/unreadable/backward-rule.table"),
     include_str!("../fixtures/unreadable/newer-rule.table"),
+    include_str!("../fixtures/unreadable/filters-in-version-3.table"),
+    include_str!("../fixtures/unreadable/two-filters-on-a-column.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -3276,4 +3278,184 @@ fn a_command_is_found_by_name_and_run() {
     assert_eq!(names, ["Sheet 1", "Sheet 1 copy"]);
     find(&mut w, "move sheet right\n");
     assert!(w.rt.state.commands.open, "it is already the last one");
+}
+
+mod filters {
+    use super::*;
+    use crate::engine::filter::{Filter, Keep};
+
+    /// Rows 2, 4 and 6 are tea, 3 and 5 are not and out of view.
+    fn teas() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Shop\tPaid\nTea\t1\nBooks\t2\nTea\t3\nBooks\t4\nTea\t5");
+        w.frames(2);
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                s.header = true;
+                s.set_filters(vec![Filter {
+                    col: 0,
+                    keep: Keep::Contains("tea".into()),
+                }]);
+            });
+        });
+        w.frames(2);
+        w
+    }
+
+    fn select(w: &mut Window, from: &str, to: &str) {
+        let at = |s: &str| {
+            Pos::new(
+                u32::from(s.as_bytes()[0] - b'A'),
+                s[1..].parse::<u32>().unwrap() - 1,
+            )
+        };
+        w.rt.state.select(at(from), at(to));
+        w.frames(1);
+    }
+
+    fn paid(w: &Window) -> Vec<String> {
+        (2..=7)
+            .map(|r| w.input(&format!("B{r}")).to_string())
+            .collect()
+    }
+
+    fn run(w: &mut Window, command: &str) {
+        w.rt.update(|app, tx| {
+            app.command(command, tx);
+        });
+        w.frames(2);
+    }
+
+    #[test]
+    fn hidden_rows_are_passed_over_and_left_alone() {
+        let mut w = teas();
+        select(&mut w, "B2", "B2");
+        w.press(Key::Down, Mods::NONE);
+        assert_eq!(w.selected(), "B4");
+        select(&mut w, "B2", "B6");
+        run(&mut w, "clear");
+        assert_eq!(paid(&w), ["", "2", "", "4", "", ""]);
+        w.cmd('z');
+        run(&mut w, "bold");
+        let style = |w: &Window, row| w.rt.state.sheet().style(Pos::new(1, row)).bold;
+        assert!(style(&w, 1) && !style(&w, 2) && style(&w, 3));
+        run(&mut w, "delete-rows");
+        assert_eq!(paid(&w), ["2", "4", "", "", "", ""]);
+        w.cmd('z');
+        // An entry that takes its row out of view goes on to the next one in view.
+        select(&mut w, "A2", "A2");
+        w.keys("Pens\n");
+        assert_eq!((w.input("A2"), w.selected().as_str()), ("Pens", "A4"));
+    }
+
+    #[test]
+    fn a_row_stays_in_view_while_it_is_filled_in() {
+        let mut w = teas();
+        select(&mut w, "B8", "B8");
+        w.keys("9\t");
+        assert!(!w.rt.state.hidden.has(7), "its shop isn't typed yet");
+        select(&mut w, "A8", "A8");
+        assert!(!w.rt.state.hidden.has(7));
+        select(&mut w, "A2", "A2");
+        w.frames(1);
+        assert!(w.rt.state.hidden.has(7));
+    }
+
+    #[test]
+    fn copies_and_pastes_go_down_the_rows_in_view() {
+        let mut w = teas();
+        select(&mut w, "B2", "B6");
+        w.cmd('c');
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        assert_eq!(text.trim_end(), "1\n3\n5");
+        select(&mut w, "C2", "C2");
+        w.rt.paste(&text);
+        w.frames(2);
+        let c: Vec<String> = (2..=6)
+            .map(|r| w.input(&format!("C{r}")).to_string())
+            .collect();
+        assert_eq!(c, ["1", "", "3", "", "5"]);
+        // From another app too.
+        select(&mut w, "D2", "D2");
+        w.rt.paste("7\n8");
+        w.frames(2);
+        assert_eq!((w.input("D3"), w.input("D4")), ("", "8"));
+        // A formula goes on reading its own row.
+        select(&mut w, "E2", "E2");
+        w.keys("=B2*2\n");
+        select(&mut w, "E2", "E6");
+        run(&mut w, "fill-down");
+        assert_eq!((w.input("E4"), w.input("E5")), ("=B4*2", ""));
+        select(&mut w, "E2", "E6");
+        w.cmd('c');
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        select(&mut w, "F2", "F2");
+        w.rt.paste(&text);
+        w.frames(2);
+        assert_eq!((w.input("F6"), w.input("F3")), ("=C6*2", ""));
+    }
+
+    #[test]
+    fn cells_cut_before_a_filter_hid_them_stay_put() {
+        let mut w = teas();
+        let filters = w.rt.state.sheet().filters().to_vec();
+        run(&mut w, "clear-filters");
+        select(&mut w, "B3", "B3");
+        w.cmd('x');
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        w.rt.update(|app, tx| app.change(tx, |s| s.set_filters(filters)));
+        select(&mut w, "C2", "C2");
+        w.rt.paste(&text);
+        w.frames(2);
+        assert_eq!((w.input("B3"), w.input("C2")), ("2", ""));
+        // Nor does text turned on its side go around a hidden row.
+        w.rt.update(|app, tx| app.paste("7\t8", crate::app::Paste::Turned, tx));
+        w.frames(2);
+        assert_eq!((w.input("C2"), w.input("C4")), ("", ""));
+    }
+
+    #[test]
+    fn the_same_filter_again_hides_the_row_last_typed_in() {
+        let mut w = teas();
+        select(&mut w, "A2", "A2");
+        w.keys("Pens\t");
+        assert!(!w.rt.state.hidden.has(1));
+        select(&mut w, "A2", "A2");
+        run(&mut w, "filter");
+        w.click("filter-save");
+        assert!(w.rt.state.hidden.has(1));
+    }
+
+    #[test]
+    fn filters_are_saved_in_a_form_of_their_own() {
+        let written = include_str!("../fixtures/v4/trip.table");
+        let saved = store::Saved::parse(written).unwrap();
+        let (title, modified) = (saved.title.clone(), saved.modified);
+        let doc = Doc::with_sheets("id".into(), title, modified, saved.sheets());
+        assert_eq!(store::Saved::of(&doc).json(), written);
+
+        let mut w = teas();
+        assert!(w.rt.state.doc().has_filters());
+        run(&mut w, "clear-filters");
+        assert!(w.rt.state.doc().is_plain());
+        w.cmd('z');
+        assert!(w.rt.state.doc().has_filters());
+    }
+
+    #[test]
+    fn a_filter_is_set_up_by_picking_values() {
+        let mut w = teas();
+        run(&mut w, "clear-filters");
+        select(&mut w, "A2", "A2");
+        run(&mut w, "filter");
+        w.click("filter-none");
+        w.click("filter-save");
+        assert!(w.rt.state.filtering.open, "nothing would be left");
+        // In order: Books, Tea.
+        w.click("filter-value-0");
+        w.click("filter-save");
+        assert!(!w.rt.state.filtering.open);
+        assert_eq!(w.selected(), "A3");
+        assert_eq!(w.rt.state.hidden.counts(), (2, 5));
+    }
 }

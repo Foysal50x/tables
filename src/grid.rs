@@ -12,8 +12,10 @@ use rune_kit::{Kit, ScrollBar};
 use crate::actions;
 use crate::app::{App, Hold};
 use crate::edit::Place;
+use crate::engine::filter::Hidden;
 use crate::engine::refs::same_name;
 use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Style, Tint, Value, col_name, parse, value};
+use crate::filter;
 use crate::theme::{Theme, cell_font, font, text_width};
 use crate::ui;
 
@@ -58,8 +60,14 @@ fn strip_height(sheet: &Sheet) -> f32 {
     HEAD_H + first_row(sheet) as f32 * ROW_H
 }
 
-fn row_at(sheet: &Sheet, y: f32) -> u32 {
-    ((y / ROW_H).floor().max(0.0) as u32 + first_row(sheet)).min(sheet.rows() - 1)
+/// How many rows in view there are, and so one past the place of the last one.
+fn places(app: &App) -> u32 {
+    app.hidden.place(app.sheet().rows())
+}
+
+fn row_at(app: &App, y: f32) -> u32 {
+    let place = (y / ROW_H).floor().max(0.0) as u32 + first_row(app.sheet());
+    app.hidden.at(place.min(places(app) - 1))
 }
 
 /// The rows and columns that fall in the viewport.
@@ -73,8 +81,8 @@ fn visible(app: &App) -> Band {
             col_at(sheet, sx + (w - GUTTER).max(0.0)) + 1,
         ),
         rows: (
-            row_at(sheet, sy),
-            row_at(sheet, sy + (h - strip_height(sheet)).max(0.0)) + 1,
+            row_at(app, sy),
+            row_at(app, sy + (h - strip_height(sheet)).max(0.0)) + 1,
         ),
     }
 }
@@ -88,8 +96,10 @@ pub fn band(app: &App) -> Band {
             (v.cols.1 + SPARE / 2).min(sheet.cols()),
         ),
         rows: (
-            v.rows.0.saturating_sub(SPARE * 2).max(first_row(sheet)),
-            (v.rows.1 + SPARE * 2).min(sheet.rows()),
+            (app.hidden
+                .at(app.hidden.place(v.rows.0).saturating_sub(SPARE * 2)))
+            .max(first_row(sheet)),
+            (app.hidden.at(app.hidden.place(v.rows.1) + SPARE * 2)).min(sheet.rows()),
         ),
     }
 }
@@ -109,10 +119,18 @@ pub fn arrow(key: &Key) -> Option<(i32, i32)> {
     }
 }
 
-pub fn step(sheet: &Sheet, p: Pos, (dc, dr): (i32, i32)) -> Pos {
+/// Where so many columns and rows in view from `p` is.
+pub fn step(app: &App, p: Pos, (dc, dr): (i32, i32)) -> Pos {
     let to =
         |at: u32, d: i32, n: u32| (i64::from(at) + i64::from(d)).clamp(0, i64::from(n) - 1) as u32;
-    Pos::new(to(p.col, dc, sheet.cols()), to(p.row, dr, sheet.rows()))
+    let col = to(p.col, dc, app.sheet().cols());
+    if dr == 0 {
+        return Pos::new(col, p.row);
+    }
+    // From a row out of view, the first one down is the one that stands in its place.
+    let dr = dr - i32::from(dr > 0 && app.hidden.has(p.row));
+    let row = app.hidden.at(to(app.hidden.place(p.row), dr, places(app)));
+    Pos::new(col, row)
 }
 
 /// Scrolls just far enough to show a cell.
@@ -139,7 +157,7 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
         x0 + sheet.width(p.col) + hang(p.col, sheet.cols()),
         w - GUTTER,
     );
-    let y = match p.row.checked_sub(first_row(sheet)) {
+    let y = match app.hidden.place(p.row).checked_sub(first_row(sheet)) {
         Some(r) => nudge(
             sy,
             r as f32 * ROW_H,
@@ -174,7 +192,7 @@ fn cell_at(app: &App, x: f32, y: f32, from: Zone) -> Pos {
     let row = if sheet.header && y - vy < top && (from == Zone::Strip || sy == 0.0) {
         0
     } else {
-        row_at(sheet, y - vy - top + sy)
+        row_at(app, y - vy - top + sy)
     };
     Pos::new(col_at(sheet, x - vx - GUTTER + sx), row)
 }
@@ -312,7 +330,7 @@ fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
 
 /// The block the fill handle would cover with the pointer over `p`: the source grown along
 /// whichever axis the pointer is furthest along.
-fn fill_target(src: Rect, p: Pos) -> Rect {
+fn fill_target(src: Rect, p: Pos, hidden: &Hidden) -> Rect {
     let past = |at: u32, lo: u32, hi: u32| {
         if at < lo {
             lo - at
@@ -320,7 +338,8 @@ fn fill_target(src: Rect, p: Pos) -> Rect {
             at.saturating_sub(hi)
         }
     };
-    let down = past(p.row, src.min.row, src.max.row);
+    let place = |row: u32| hidden.place(row);
+    let down = past(place(p.row), place(src.min.row), place(src.max.row));
     let across = past(p.col, src.min.col, src.max.col);
     if down == 0 && across == 0 {
         src
@@ -346,7 +365,7 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
     match d.phase {
         Phase::Down => app.hold = Some(Hold::Fill(src)),
         Phase::Move => {
-            app.hold = Some(Hold::Fill(fill_target(src, p)));
+            app.hold = Some(Hold::Fill(fill_target(src, p, &app.hidden)));
             follow(app, d, p, tx);
         }
         Phase::Up => {
@@ -354,7 +373,8 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
                 && dst != src
                 && !d.cancelled
             {
-                app.change(tx, |s| s.fill(src, dst));
+                let hidden = app.hidden.clone();
+                app.change(tx, |s| s.fill(src, dst, &hidden));
                 app.select(dst.min, dst.max);
             }
         }
@@ -436,15 +456,22 @@ fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
 
 /// Which rows a layer of cells shows, and where its first one sits.
 #[derive(Clone, Copy)]
-struct Layer {
+struct Layer<'a> {
     rows: (u32, u32),
     /// The row at y = 0 and the y it starts at.
     origin: (u32, f32),
+    hidden: &'a Hidden,
 }
 
-impl Layer {
+impl<'a> Layer<'a> {
     fn y(&self, row: u32) -> f32 {
-        (f64::from(row) - f64::from(self.origin.0)) as f32 * ROW_H + self.origin.1
+        let place = |row: u32| f64::from(self.hidden.place(row));
+        (place(row) - place(self.origin.0)) as f32 * ROW_H + self.origin.1
+    }
+
+    /// Its rows that are in view.
+    fn shown(&self) -> impl Iterator<Item = u32> + use<'a> {
+        self.hidden.within(self.rows)
     }
 }
 
@@ -483,21 +510,21 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                 .fill(t.fill(tint))
         };
         // The empty cells of rows a rule fills.
-        let rows = (layer.rows.0..layer.rows.1).filter(|row| app.marks.has_row(*row));
+        let rows = layer.shown().filter(|row| app.marks.has_row(*row));
         for p in rows.map(|row| Pos::new(c, row)) {
             if let Some(tint) = app.marks.fill(p).filter(|_| sheet.cell(p).is_none()) {
                 out.push(filled(p.row, tint));
             }
         }
-        for (p, cell) in sheet
-            .cells()
-            .range(Pos::new(c, layer.rows.0)..Pos::new(c, layer.rows.1))
-        {
+        let cells = (layer.shown())
+            .map(|row| Pos::new(c, row))
+            .filter_map(|p| Some((p, sheet.cell(p)?)));
+        for (p, cell) in cells {
             let y = layer.y(p.row);
-            if let Some(tint) = app.marks.fill(*p).or(cell.style.fill) {
+            if let Some(tint) = app.marks.fill(p).or(cell.style.fill) {
                 out.push(filled(p.row, tint));
             }
-            if !cell.input.is_empty() && app.is_hit(*p) {
+            if !cell.input.is_empty() && app.is_hit(p) {
                 out.push(
                     el().key(format!("hit-{p}"))
                         .absolute(x, y)
@@ -505,15 +532,15 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                         .fill(t.found()),
                 );
             }
-            if !cell.input.is_empty() && editing != Some(*p) {
-                texts.push(cell_text(app, t, *p, x, y, w));
+            if !cell.input.is_empty() && editing != Some(p) {
+                texts.push(cell_text(app, t, p, x, y, w));
             }
         }
         x += w;
     }
     // Over the fills, so a filled cell keeps its lines. A fill reaches over the line before it,
     // so between two fills the line darkens the one to the right or below.
-    for row in layer.rows.0..layer.rows.1 {
+    for row in layer.shown() {
         out.push(
             el().absolute(x0, layer.y(row + 1) - hair)
                 .size(x1 - x0, hair)
@@ -526,7 +553,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
         out.push(el().absolute(x - hair, y0).size(hair, y1 - y0).fill(t.line));
     }
     // Long text entered left of the view still runs into it.
-    for row in layer.rows.0..layer.rows.1 {
+    for row in layer.shown() {
         let before = sheet
             .cells()
             .range(Pos::new(0, row)..Pos::new(cols.0, row))
@@ -924,6 +951,7 @@ fn letters(app: &App, t: &Theme) -> Vec<El> {
                 .absolute(x, 0.0)
                 .size(w, HEAD_H),
         );
+        out.extend(filter::mark(app, t, c, x + w));
         x += w;
         out.push(
             el().key(format!("resize-{c}"))
@@ -966,7 +994,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let sheet = app.sheet();
     let sel = app.sel().rect();
     let (width, top) = (col_x(sheet, sheet.cols()), strip_height(sheet));
-    let height = (sheet.rows() - first_row(sheet)) as f32 * ROW_H;
+    let height = (places(app) - first_row(sheet)) as f32 * ROW_H;
     let rule = |x: f32, y: f32, w: f32, h: f32, c: Color| el().absolute(x, y).size(w, h).fill(c);
 
     let body = el()
@@ -985,11 +1013,12 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
             Layer {
                 rows: app.band.rows,
                 origin: (first_row(sheet), 0.0),
+                hidden: &app.hidden,
             },
         ));
 
-    let numbers = (app.band.rows.0..app.band.rows.1).map(|r| {
-        let y = (r - first_row(sheet)) as f32 * ROW_H;
+    let numbers = app.hidden.within(app.band.rows).map(|r| {
+        let y = (app.hidden.place(r) - first_row(sheet)) as f32 * ROW_H;
         let on = (sel.min.row..=sel.max.row).contains(&r);
         heading(t, on, (r + 1).to_string())
             .key(format!("row-{r}"))
@@ -1019,6 +1048,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         let head = Layer {
             rows: (0, 1),
             origin: (0, HEAD_H),
+            hidden: &app.hidden,
         };
         strip = strip
             .child(rule(0.0, HEAD_H - hair, width, hair, t.edge))

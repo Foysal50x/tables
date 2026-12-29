@@ -14,6 +14,7 @@ use crate::commands;
 use crate::edit::Place;
 use crate::engine::date::Order;
 use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
+use crate::filter;
 use crate::find;
 use crate::grid;
 use crate::highlight;
@@ -99,6 +100,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     clean::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
+    filter::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();
@@ -634,7 +636,6 @@ pub fn ask(question: &str, detail: &str, yes: &str) -> bool {
 }
 
 /// Says why something couldn't be done.
-#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 pub fn tell(what: &str, why: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     rune::MessageDialog::new(what).detail(why).show();
@@ -1208,6 +1209,7 @@ fn formula_bar(app: &App, t: &Theme, hair: f32) -> El {
                 .pr(14.0),
         );
     }
+    bar = bar.children(filter::status(app, t));
     col()
         .w_full()
         .child(el().w_full().h(hair).fill(t.edge))
@@ -1238,7 +1240,7 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
     if r.is_single() || app.editing.is_some() {
         return None;
     }
-    let s = app.calc().summary(r);
+    let s = app.calc().summary(r, &app.hidden);
     if s.filled < 2 {
         return None;
     }

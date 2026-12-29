@@ -112,14 +112,14 @@ impl App {
         }
     }
 
-    /// The cells that have it, row by row.
+    /// The cells in view that have it, row by row.
     pub fn hits(&self) -> Vec<Pos> {
         if !self.finder.open || self.finder.query.text.is_empty() {
             return Vec::new();
         }
         let cells = self.sheet().cells().iter();
         let mut hits: Vec<Pos> = cells
-            .filter(|(p, c)| !c.input.is_empty() && self.is_hit(**p))
+            .filter(|(p, c)| !c.input.is_empty() && !self.hidden.has(p.row) && self.is_hit(**p))
             .map(|(p, _)| *p)
             .collect();
         hits.sort_by_key(|p| (p.row, p.col));
