@@ -61,7 +61,8 @@ fn kept_rows(app: &App) -> u32 {
     let sheet = app.sheet();
     let header = u32::from(sheet.header);
     let room = ((app.viewport[3] - HEAD_H - ROOM.1) / ROW_H).max(0.0) as u32;
-    let frozen = app.hidden.place(sheet.frozen.rows);
+    // A saved table can name more than the sheet has.
+    let frozen = app.hidden.place(sheet.frozen.rows.min(sheet.rows()));
     frozen.min(room).max(header)
 }
 
@@ -69,7 +70,8 @@ fn kept_rows(app: &App) -> u32 {
 fn kept_cols(app: &App) -> u32 {
     let room = app.viewport[2] - GUTTER - ROOM.0;
     let mut edge = 0.0;
-    let wide = (0..app.sheet().frozen.cols).take_while(|c| {
+    let frozen = app.sheet().frozen.cols.min(app.sheet().cols());
+    let wide = (0..frozen).take_while(|c| {
         edge += app.sheet().width(*c);
         edge <= room
     });

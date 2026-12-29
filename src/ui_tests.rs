@@ -3528,6 +3528,18 @@ mod freezing {
             &w.rt.state,
             Frozen { cols: 0, rows: 90 }
         ));
+        // Nor does a window with room for more than the sheet has ask for rows it lacks.
+        w.rt.update(|app, tx| {
+            app.change(tx, |s| {
+                s.frozen = Frozen {
+                    cols: 702,
+                    rows: 100_000,
+                }
+            });
+        });
+        w.rt.set_viewport((9_000.0, 60_000.0), 1.0);
+        w.frames(3);
+        assert!(crate::grid::strip_height(&w.rt.state) < 60_000.0);
     }
 
     #[test]
