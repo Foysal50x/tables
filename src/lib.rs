@@ -6,6 +6,7 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+mod chart;
 mod check;
 mod clean;
 mod commands;
@@ -20,6 +21,7 @@ mod highlight;
 mod import;
 #[cfg(unix)]
 mod mcp;
+mod plot;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod print;
 mod region;
@@ -158,6 +160,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "unfreeze"),
         item!("Table", "clean"),
         item!("Table", "summarize"),
+        item!("Table", "chart"),
         MenuItem::separator().menu("Table"),
         item!("Table", "sheet-rename"),
         item!("Table", "sheet-duplicate"),

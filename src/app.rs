@@ -9,10 +9,12 @@ use rune::time::{SystemTime, UNIX_EPOCH};
 use rune::{LocalTime, PopupMenuRequest, TextEdit, Tx};
 use rune_kit::headless::TabDragState;
 
+use crate::chart::Charting;
 use crate::check::Checking;
 use crate::clean::Cleaning;
 use crate::commands::Commands;
 use crate::edit::{Editing, Place};
+use crate::engine::chart::Data;
 use crate::engine::date::Order;
 use crate::engine::filter::Hidden;
 use crate::engine::highlight::Marks;
@@ -113,6 +115,9 @@ pub struct App {
     pub commands: Commands,
     pub filtering: Filtering,
     pub checking: Checking,
+    pub charting: Charting,
+    /// What the charts of the sheet on screen draw.
+    pub charts: Vec<Data>,
     /// A file to import, or why it can't be.
     pub importing: Option<Import>,
     pub workbook: Option<Workbook>,
@@ -225,6 +230,8 @@ impl App {
             commands: Commands::default(),
             filtering: Filtering::default(),
             checking: Checking::default(),
+            charting: Charting::default(),
+            charts: Vec::new(),
             hidden: Hidden::default(),
             entered: None,
             importing: None,
@@ -316,6 +323,7 @@ impl App {
         self.summarizing = None;
         self.filtering.open = false;
         self.checking.open = false;
+        self.charting = Charting::default();
         self.entered = None;
         self.hold = None;
         self.tab_from = None;

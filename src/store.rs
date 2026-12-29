@@ -12,6 +12,7 @@ use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
 use crate::app::now_ms;
+use crate::engine::chart::{CHART_LIMIT, Chart};
 use crate::engine::check::{CHECK_LIMIT, Check};
 use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
@@ -44,6 +45,7 @@ fn is_plain(s: &SavedSheet) -> bool {
         && s.filters.is_empty()
         && s.frozen.is_none()
         && s.checks.is_empty()
+        && s.charts.is_empty()
 }
 
 /// One sheet of a workbook, and how it's being looked at.
@@ -212,10 +214,16 @@ impl Doc {
             || self.has_rules()
             || self.has_filters()
             || self.has_frozen()
-            || self.has_checks())
+            || self.has_checks()
+            || self.has_charts())
     }
 
-    /// Whether any sheet checks what its cells hold, which takes the newest form.
+    /// Whether any sheet has charts, which takes the newest form.
+    pub fn has_charts(&self) -> bool {
+        self.sheets.iter().any(|s| !s.grid.charts().is_empty())
+    }
+
+    /// Whether any sheet checks what its cells hold, which takes a newer form.
     pub fn has_checks(&self) -> bool {
         self.sheets.iter().any(|s| !s.grid.checks().is_empty())
     }
@@ -417,6 +425,8 @@ struct SavedSheet {
     frozen: Frozen,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    charts: Vec<Chart>,
 }
 
 /// The form with a single sheet. A field it doesn't know means a newer version wrote it, and
@@ -449,6 +459,8 @@ const WITH_FILTERS: u32 = 4;
 const WITH_FROZEN: u32 = 5;
 /// The same with checks.
 const WITH_CHECKS: u32 = 6;
+/// The same with charts.
+const WITH_CHARTS: u32 = 7;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -487,6 +499,7 @@ impl Saved {
             filters: s.grid.filters().to_vec(),
             frozen: s.grid.frozen,
             checks: s.grid.checks().to_vec(),
+            charts: s.grid.charts().to_vec(),
         };
         Self {
             title: doc.title.clone(),
@@ -510,22 +523,26 @@ impl Saved {
                     filters: Vec::new(),
                     frozen: Frozen::default(),
                     checks: Vec::new(),
+                    charts: Vec::new(),
                 }],
             });
         }
         let s: Several = serde_json::from_str(json).ok()?;
         let ids: BTreeSet<SheetId> = s.sheets.iter().map(|s| s.id).collect();
         let names: BTreeSet<String> = s.sheets.iter().map(|s| s.name.to_lowercase()).collect();
-        let sound = (VERSION..=WITH_CHECKS).contains(&s.version)
+        let sound = (VERSION..=WITH_CHARTS).contains(&s.version)
             && (s.version >= WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
             && (s.version >= WITH_FILTERS || s.sheets.iter().all(|s| s.filters.is_empty()))
             && (s.version >= WITH_FROZEN || s.sheets.iter().all(|s| s.frozen.is_none()))
             && (s.version >= WITH_CHECKS || s.sheets.iter().all(|s| s.checks.is_empty()))
+            && (s.version >= WITH_CHARTS || s.sheets.iter().all(|s| s.charts.is_empty()))
             && (s.sheets.iter()).all(|s| are_sound(&s.filters) && s.frozen.is_sound())
             && (s.sheets.iter())
                 .all(|s| s.rules.len() <= RULE_LIMIT && s.rules.iter().all(Rule::is_sound))
             && (s.sheets.iter())
                 .all(|s| s.checks.len() <= CHECK_LIMIT && s.checks.iter().all(Check::is_sound))
+            && (s.sheets.iter())
+                .all(|s| s.charts.len() <= CHART_LIMIT && s.charts.iter().all(Chart::is_sound))
             && !s.sheets.is_empty()
             && ids.len() == s.sheets.len()
             && names.len() == s.sheets.len()
@@ -545,7 +562,9 @@ impl Saved {
     /// Versions from before there were rules, filters, frozen rows or checks refuse the form that has
     /// them, rather than drop them.
     fn version(&self) -> u32 {
-        if self.sheets.iter().any(|s| !s.checks.is_empty()) {
+        if self.sheets.iter().any(|s| !s.charts.is_empty()) {
+            WITH_CHARTS
+        } else if self.sheets.iter().any(|s| !s.checks.is_empty()) {
             WITH_CHECKS
         } else if self.sheets.iter().any(|s| !s.frozen.is_none()) {
             WITH_FROZEN
@@ -616,6 +635,7 @@ impl Saved {
                 for (col, w) in s.widths {
                     grid.set_width(col, w);
                 }
+                grid.set_charts(s.charts);
                 for (col, row, input, style) in s.cells {
                     grid.put(
                         Pos::new(col, row),

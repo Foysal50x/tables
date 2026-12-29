@@ -168,6 +168,14 @@ impl Theme {
         Color::srgb(0xFF_CC00).alpha(if self.dark { 0.32 } else { 0.38 })
     }
 
+    /// The colour of the nth line or bars of a chart, of which there are at most six. Those next
+    /// to each other can be told apart by people who don't see all colours, on this background.
+    pub fn series(&self, n: usize) -> Color {
+        const LIGHT: [u32; 6] = [0x257DE0, 0xF47230, 0x00B894, 0xF2A600, 0xEE7FAC, 0x008A17];
+        const DARK: [u32; 6] = [0x338CED, 0xE76624, 0x00A888, 0xD28E05, 0xE24D8B, 0x0AAC23];
+        Color::srgb(if self.dark { DARK } else { LIGHT }[n])
+    }
+
     /// The outline of the nth reference in a formula being edited.
     pub fn reference(&self, n: usize) -> Color {
         const CYCLE: [Tint; 6] = [

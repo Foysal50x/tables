@@ -1,0 +1,1 @@
+{"version":7,"title":"Trip","modified":1798000000000,"sheets":[{"id":1,"name":"Sheet 1","header":true,"widths":[],"cells":[[0,0,"Kind",{}],[0,1,"Food",{}],[1,0,"Spent",{}],[1,1,"12",{}]],"charts":[{"kind":"Column","range":[0,0,1,99999],"by_row":false,"title":"Spent","col":3,"row":1,"width":60000,"height":240}]}]}

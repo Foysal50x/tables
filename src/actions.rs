@@ -217,6 +217,7 @@ impl App {
             || self.commands.open
             || self.filtering.open
             || self.checking.open
+            || self.charting.open
     }
 
     /// Whether a command does something while an earlier version is on screen.
@@ -390,6 +391,7 @@ impl App {
             "unfreeze" => self.change(tx, |s| s.frozen = Frozen::default()),
             "clean" => self.open_clean(),
             "summarize" => self.open_summarize(),
+            "chart" => self.open_chart(),
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
@@ -991,6 +993,7 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("filter", "Filter…"),
             ("highlight", "Highlight Cells…"),
             ("check", "Allowed Values…"),
+            ("chart", "Add Chart…"),
         ],
     );
     add(
@@ -1053,6 +1056,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("filter", "Filter…"))
         .item(PopupItem::new("clean", "Clean Up…"))
         .item(PopupItem::new("summarize", "Summarize…"))
+        .item(PopupItem::new("chart", "Add Chart…"))
         .separator();
     let m = m
         .item(PopupItem::new("import", "Import…"))
