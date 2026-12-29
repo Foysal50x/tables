@@ -18,11 +18,12 @@ type Named = (&'static str, &'static str, &'static str);
 const ALL: &[Named] = &[
     ("new", "New Table", "cmd+n"),
     ("sheet-new", "New Sheet", "cmd+shift+n"),
-    ("import", "Import CSV…", "cmd+o"),
+    ("import", "Import…", "cmd+o"),
     ("import-sheet", "Import CSV as Sheet…", ""),
     ("import-rows", "Add CSV Rows to Sheet…", ""),
     #[cfg(not(target_arch = "wasm32"))]
     ("export", "Export CSV…", "cmd+shift+e"),
+    ("export-excel", "Export Excel…", ""),
     #[cfg(target_os = "macos")]
     ("export-pdf", "Export PDF…", ""),
     #[cfg(any(target_os = "macos", target_arch = "wasm32"))]

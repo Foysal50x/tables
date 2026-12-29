@@ -2427,10 +2427,12 @@ mod importing {
     fn a_file_that_cannot_be_read_says_so() {
         let mut w = Window::blank();
         let tables = w.rt.state.docs.len();
-        picked(&mut w, "import", "Budget.xlsx", b"PK\x03\x04");
-        assert!(w.rt.find("import-error").is_some());
-        w.click("import-go");
-        assert!(w.rt.state.importing.is_none());
+        for command in ["import", "import-sheet"] {
+            picked(&mut w, command, "Budget.xlsx", b"PK\x03\x04");
+            assert!(w.rt.find("import-error").is_some());
+            w.click("import-go");
+            assert!(w.rt.state.importing.is_none());
+        }
         assert_eq!(w.rt.state.docs.len(), tables);
     }
 
@@ -3757,4 +3759,47 @@ fn an_expense_added_to_the_template_counts_until_it_is_paid_back() {
     w.keys("yes\n");
     assert_eq!(w.shown("E5"), "Yes");
     assert_eq!(owed(&mut w, sums), "36.5");
+}
+
+#[test]
+fn a_table_goes_to_excel_and_back() {
+    let mut w = Window::open();
+    for (id, _) in crate::templates::ALL {
+        w.run(id);
+        w.frames(2);
+        let shown = |w: &mut Window| {
+            let sheets: Vec<_> = (w.rt.state.doc().sheets.iter())
+                .map(|s| (s.id, s.name.clone()))
+                .collect();
+            let mut all = Vec::new();
+            for (id, name) in sheets {
+                w.rt.update(|app, tx| app.show_sheet(id, tx));
+                let app = &w.rt.state;
+                let cells = app.sheet().cells().keys();
+                all.extend(cells.map(|p| {
+                    let style = app.sheet().style(*p);
+                    let looks = (style.bold, style.fill, style.color);
+                    (name.clone(), *p, app.calc().display(app.sheet(), *p), looks)
+                }));
+            }
+            all
+        };
+        let (bytes, notes) = crate::workbook::written(w.rt.state.doc());
+        assert!(
+            !notes.is_empty(),
+            "{id} has limits, which a file leaves out"
+        );
+        let before = shown(&mut w);
+        let tables = w.rt.state.docs.len();
+        importing::picked(&mut w, "import", "Mine.xlsx", &bytes);
+        assert!(w.rt.find("book-sheets").is_some());
+        assert!(w.rt.find("book-notes").is_none(), "{id}");
+        w.click("book-go");
+        w.frames(2);
+        assert_eq!(w.rt.state.docs.len(), tables + 1);
+        assert_eq!(w.rt.state.doc().title, "Mine");
+        assert_eq!(shown(&mut w), before, "{id}");
+        let saved = store::Saved::of(w.rt.state.doc()).json();
+        assert!(store::Saved::parse(&saved).is_some(), "{id}");
+    }
 }

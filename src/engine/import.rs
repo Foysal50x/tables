@@ -8,6 +8,7 @@ use super::delimited;
 use super::refs::{MAX_COLS, MAX_ROWS, Pos};
 use super::sheet::{Cell, Sheet, Style};
 use super::value::{self, Format, Value, grouped};
+use super::xlsx;
 
 /// The largest file read, in bytes.
 pub const BYTE_LIMIT: u64 = 50 << 20;
@@ -53,10 +54,17 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
         };
         (text, encoding)
     };
-    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"\xD0\xCF\x11\xE0") {
+    if xlsx::is_zip(bytes) {
         return Err(
-            "This looks like an Excel or Numbers file. Export it from there as CSV, then import \
-             that."
+            "This looks like an Excel or Numbers file. Export it from there as CSV to add it here. \
+             Import… makes a new table of an Excel file."
+                .into(),
+        );
+    }
+    if bytes.starts_with(b"\xD0\xCF\x11\xE0") {
+        return Err(
+            "This looks like an old Excel file, or one with a password. Save it as .xlsx without \
+             a password, then import that."
                 .into(),
         );
     }
@@ -740,6 +748,7 @@ mod tests {
     fn files_that_cannot_be_read_say_why() {
         let trouble = |bytes: &[u8]| Plan::new(bytes, Order::Month).err().unwrap();
         assert!(trouble(b"PK\x03\x04rest").contains("Export it from there"));
+        assert!(trouble(b"\xD0\xCF\x11\xE0rest").contains("a password"));
         assert!(trouble(b"a\0b").contains("isn’t a text file"));
         assert!(trouble(b"").contains("empty"));
         assert!(trouble(b"\xEF\xBB\xBF \n").contains("empty"));
