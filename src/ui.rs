@@ -30,6 +30,7 @@ use crate::swipe;
 use crate::templates;
 use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
+use crate::why;
 use crate::workbook;
 
 pub const BAR_H: f32 = 52.0;
@@ -105,6 +106,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     highlight::dialog(app, &t, &kit, &mut layer);
     clean::dialog(app, &t, &kit, &mut layer);
     health::dialog(app, &t, &kit, &mut layer);
+    why::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
     filter::dialog(app, &t, &kit, &mut layer);

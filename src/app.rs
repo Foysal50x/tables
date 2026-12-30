@@ -31,6 +31,7 @@ use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::summarize::Summarizing;
 use crate::swipe::Swipe;
 use crate::versions::Viewing;
+use crate::why::Asked;
 use crate::workbook::Workbook;
 
 /// This fork's own, so it never shares saved tables with the official app, `app.tables`.
@@ -131,6 +132,8 @@ pub struct App {
     pub cleaning: Option<Cleaning>,
     /// The likely mistakes found in the open table.
     pub checkup: Option<Checkup>,
+    /// Why a number changed, being told.
+    pub asked: Option<Asked>,
     /// A summary being set up.
     pub summarizing: Option<Summarizing>,
     /// What the rules of the sheet on screen fill.
@@ -244,6 +247,7 @@ impl App {
             highlighting: None,
             cleaning: None,
             checkup: None,
+            asked: None,
             summarizing: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
@@ -341,6 +345,7 @@ impl App {
         self.highlighting = None;
         self.cleaning = None;
         self.checkup = None;
+        self.asked = None;
         self.summarizing = None;
         self.filtering.open = false;
         self.checking.open = false;

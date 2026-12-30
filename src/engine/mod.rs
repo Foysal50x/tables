@@ -1,5 +1,6 @@
 //! The spreadsheet itself: values, formulas, and edits. Nothing here knows about the UI.
 
+pub mod align;
 pub mod append;
 pub mod chart;
 pub mod check;
@@ -20,6 +21,7 @@ pub mod sheet;
 pub mod summarize;
 pub mod tailwind;
 pub mod value;
+pub mod why;
 pub mod xlsx;
 
 #[cfg(test)]

@@ -42,6 +42,7 @@ mod ui_tests;
 #[cfg(unix)]
 mod update;
 mod versions;
+mod why;
 mod workbook;
 
 use app::App;
@@ -164,6 +165,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "unfreeze"),
         item!("Table", "clean"),
         item!("Table", "health"),
+        item!("Table", "why"),
         item!("Table", "summarize"),
         item!("Table", "chart"),
         MenuItem::separator().menu("Table"),
