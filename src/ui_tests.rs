@@ -4204,3 +4204,86 @@ mod health {
         assert!(w.rt.find("health-fix-0").is_none());
     }
 }
+
+mod why {
+    use super::*;
+
+    /// A table that was saved with 1, 2 and 3 to add up, and now has a new row and a changed one.
+    fn changed() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Item\tCost\nTea\t1\nMilk\t2\nEggs\t3\nTotal\t=SUM(B2:B4)");
+        w.frames(60);
+        w.click_cell("B3");
+        w.keys("5\n");
+        w.click_cell("A4");
+        w.run("row-above");
+        w.keys("Jam\t4\n");
+        w.frames(60);
+        w
+    }
+
+    fn said(w: &Window) -> (String, String, Vec<(String, f64)>) {
+        let told = w.rt.state.asked.as_ref().unwrap().told.as_ref().unwrap();
+        let shares = told.shares.iter().map(|s| (s.place.clone(), s.by));
+        (told.before.clone(), told.after.clone(), shares.collect())
+    }
+
+    #[test]
+    fn a_total_is_told_change_by_change() {
+        let mut w = changed();
+        w.click_cell("B6");
+        w.run("why");
+        let shares = vec![("Row 4".into(), 4.0), ("B3, Milk".into(), 3.0)];
+        assert_eq!(said(&w), ("6".into(), "13".into(), shares));
+        w.click("why-show-1");
+        assert!(w.rt.state.asked.is_none());
+        assert_eq!(w.rt.state.sel().active, pos("B3"));
+        // A cell without a number has nothing to tell, and nothing was changed by asking.
+        let revision = w.rt.state.doc().revision;
+        w.click_cell("A2");
+        w.run("why");
+        assert!(w.rt.state.asked.as_ref().unwrap().told.is_err());
+        w.press(Key::Enter, Mods::NONE);
+        assert!(w.rt.state.asked.is_none());
+        assert_eq!(w.rt.state.doc().revision, revision);
+    }
+
+    #[test]
+    fn a_table_changed_meanwhile_is_told_again() {
+        let mut w = changed();
+        w.click_cell("B6");
+        w.run("why");
+        w.rt.update(|app, tx| app.change_at(0, 0, tx, |s| s.enter(pos("B2"), "11")));
+        w.click("why-show-0");
+        assert!(w.rt.find("why-anew").is_some());
+        assert_eq!(said(&w).2[0], ("B2, Tea".into(), 10.0));
+    }
+
+    #[test]
+    fn the_last_version_with_another_number_is_found_and_any_can_be_picked() {
+        let mut w = changed();
+        w.click_cell("B6");
+        // One kept since, where the total was already what it is.
+        let app = &mut w.rt.state;
+        let (id, text) = (app.doc().id.clone(), store::Saved::of(app.doc()).json());
+        let later = crate::app::now_ms() + 1;
+        crate::versions::keep(&mut app.prefs, &id, &text, later, later);
+        assert_eq!(crate::versions::list(&app.prefs, &id).len(), 2);
+        w.run("why");
+        assert_eq!(said(&w).0, "6");
+        importing::choose(&mut w, "why-version", "0");
+        assert_eq!(said(&w), ("13".into(), "13".into(), vec![]));
+        importing::choose(&mut w, "why-version", "1");
+        assert_eq!(said(&w).0, "6");
+    }
+
+    #[test]
+    fn a_table_without_versions_says_so() {
+        let mut w = Window::blank();
+        w.keys("5\n");
+        w.click_cell("A1");
+        w.run("why");
+        assert!(w.rt.find("why-version").is_none());
+        assert!(w.rt.state.asked.as_ref().unwrap().told.is_err());
+    }
+}

@@ -152,7 +152,8 @@ pub fn list(prefs: &Prefs, id: &str) -> Vec<Stamp> {
     all(prefs, Some(id)).iter().rev().map(|k| k.stamp).collect()
 }
 
-fn read(prefs: &Prefs, id: &str, stamp: Stamp) -> Option<Saved> {
+/// The table as it was in a version, unless it is gone or can't be read.
+pub fn read(prefs: &Prefs, id: &str, stamp: Stamp) -> Option<Saved> {
     let text = match folder(prefs) {
         _ if !is_safe(id) => return None,
         Some(dir) => {

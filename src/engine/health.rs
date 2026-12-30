@@ -515,7 +515,7 @@ fn each_total(e: &Expr, f: &mut impl FnMut(&Link)) {
 
 /// A formula with its cells as steps from `p`, so that copies of it are the same. `None` for what
 /// isn't one, or can't be read.
-fn pattern(input: &str, p: Pos) -> Option<String> {
+pub fn pattern(input: &str, p: Pos) -> Option<String> {
     let (tokens, true) = parse::tokenize(input.strip_prefix('=')?) else {
         return None;
     };

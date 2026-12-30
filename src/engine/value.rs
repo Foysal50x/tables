@@ -206,7 +206,7 @@ impl Money {
         MONIES[self.0 as usize].2
     }
 
-    fn places(self) -> usize {
+    pub fn places(self) -> usize {
         MONIES[self.0 as usize].3
     }
 

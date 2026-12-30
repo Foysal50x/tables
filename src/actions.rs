@@ -215,6 +215,7 @@ impl App {
             || self.highlighting.is_some()
             || self.cleaning.is_some()
             || self.checkup.is_some()
+            || self.asked.is_some()
             || self.summarizing.is_some()
             || self.commands.open
             || self.filtering.open
@@ -395,6 +396,7 @@ impl App {
             "unfreeze" => self.change(tx, |s| s.frozen = Frozen::default()),
             "clean" => self.open_clean(),
             "health" => self.open_health(),
+            "why" => self.open_why(),
             "summarize" => self.open_summarize(),
             "chart" => self.open_chart(),
             "duplicate" => {
@@ -1174,6 +1176,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("filter", "Filter…"))
         .item(PopupItem::new("clean", "Clean Up…"))
         .item(PopupItem::new("health", "Check for Mistakes…"))
+        .item(PopupItem::new("why", "Why Did This Change?…"))
         .item(PopupItem::new("summarize", "Summarize…"))
         .item(PopupItem::new("chart", "Add Chart…"))
         .separator();
