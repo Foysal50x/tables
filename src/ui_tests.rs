@@ -4183,4 +4183,24 @@ mod health {
         assert!(w.rt.find("health-fix-0").is_none());
         assert_eq!(w.input("A5"), "=SUM(A2:A4)");
     }
+
+    #[test]
+    fn a_sheet_removed_elsewhere_leaves_the_list_open() {
+        let mut w = Window::blank();
+        w.run("sheet-new");
+        w.rt.paste("Cost\n1\n2\n3\n=SUM(A2:A3)");
+        w.frames(2);
+        w.run("sheet-previous");
+        w.run("health");
+        assert!(w.rt.find("health-fix-0").is_some());
+        let id = w.rt.state.doc().id.clone();
+        let mut theirs = store::Saved::of(w.rt.state.doc()).sheets();
+        theirs.truncate(1);
+        let theirs = store::Saved::of(&Doc::with_sheets(id.clone(), "Theirs".into(), 0, theirs));
+        w.rt.update(|app, tx| app.take(&id, theirs, tx));
+        w.frames(2);
+        w.click("health-fix-0");
+        assert!(w.rt.find("health-anew").is_some());
+        assert!(w.rt.find("health-fix-0").is_none());
+    }
 }

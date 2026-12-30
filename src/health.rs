@@ -16,7 +16,8 @@ pub struct Checkup {
     /// The table it is for, and its revision that was looked at.
     on: String,
     revision: u64,
-    found: Vec<Finding>,
+    /// Each with the name of its cell. The table can lose a sheet while they are listed.
+    found: Vec<(String, Finding)>,
     /// The table changed since the last look, so this one is new.
     is_anew: bool,
 }
@@ -24,10 +25,18 @@ pub struct Checkup {
 impl App {
     pub fn open_health(&mut self) {
         let doc = self.doc();
+        let named = |f: Finding| {
+            let place = match &doc.sheets[f.sheet].name {
+                name if doc.sheets.len() > 1 => format!("{name} {}", f.at()),
+                _ => f.at().to_string(),
+            };
+            (place, f)
+        };
+        let found = health::check(&doc.book(), &self.book, self.dates);
         self.checkup = Some(Checkup {
             on: doc.id.clone(),
             revision: doc.revision,
-            found: health::check(&doc.book(), &self.book, self.dates),
+            found: found.into_iter().map(named).collect(),
             is_anew: false,
         });
     }
@@ -58,7 +67,7 @@ impl App {
             return;
         };
         if i < c.found.len() {
-            let f = c.found.swap_remove(i);
+            let (_, f) = c.found.swap_remove(i);
             let sheet = self.doc().sheets[f.sheet].id;
             self.go_to(&c.on, sheet, f.at(), tx);
         }
@@ -72,7 +81,7 @@ impl App {
             return;
         };
         if i < c.found.len() {
-            let f = c.found.swap_remove(i);
+            let (_, f) = c.found.swap_remove(i);
             self.change_at(self.open, f.sheet, tx, |sheet| f.fix(sheet));
             tx.announce("Fixed.", LiveRegion::Polite);
         }
@@ -85,7 +94,6 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, layer: &mut Vec<El>) {
     let kit = ui::dialog_kit(kit, t);
     let close = |s: &mut App| s.checkup = None;
     let words = |s: String, ink| text(s).font(font(12.0, 400.0)).color(ink);
-    let doc = app.doc();
     let n = c.found.len();
     let found = match n {
         0 => "No likely mistakes found.".into(),
@@ -99,11 +107,7 @@ pub fn dialog(app: &App, t: &Theme, kit: &Kit, layer: &mut Vec<El>) {
         let line = s.chars().map(|c| if c.is_control() { ' ' } else { c });
         line.take(80).collect()
     };
-    let findings = (c.found.iter().take(LISTED).enumerate()).map(|(i, f)| {
-        let place = match &doc.sheets[f.sheet].name {
-            name if doc.sheets.len() > 1 => format!("{name} {}", f.at()),
-            _ => f.at().to_string(),
-        };
+    let findings = (c.found.iter().take(LISTED).enumerate()).map(|(i, (place, f))| {
         let change = format!("{} → {}", short(&f.before), short(&f.after));
         row()
             .key(format!("health-{i}"))
