@@ -90,6 +90,7 @@ const ALL: &[Named] = &[
     ("freeze-cols", "Freeze Up to Selected Column", ""),
     ("unfreeze", "Unfreeze Rows and Columns", ""),
     ("clean", "Clean Up…", ""),
+    ("health", "Check for Mistakes…", ""),
     ("summarize", "Summarize…", ""),
     ("chart", "Add Chart…", ""),
     ("sheet-rename", "Rename Sheet", ""),

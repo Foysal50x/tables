@@ -22,6 +22,7 @@ use crate::engine::{Calc, Cell, Pos, Rect, Results, Sheet, Splice, Style, date};
 use crate::filter::Filtering;
 use crate::find::Finder;
 use crate::grid::{self, Band};
+use crate::health::Checkup;
 use crate::highlight::Highlighting;
 use crate::import::Import;
 use crate::samples;
@@ -128,6 +129,8 @@ pub struct App {
     pub rule_text: TextEdit,
     /// A look at what cleaning up would change.
     pub cleaning: Option<Cleaning>,
+    /// The likely mistakes found in the open table.
+    pub checkup: Option<Checkup>,
     /// A summary being set up.
     pub summarizing: Option<Summarizing>,
     /// What the rules of the sheet on screen fill.
@@ -240,6 +243,7 @@ impl App {
             workbook: None,
             highlighting: None,
             cleaning: None,
+            checkup: None,
             summarizing: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
@@ -336,6 +340,7 @@ impl App {
         self.popover = None;
         self.highlighting = None;
         self.cleaning = None;
+        self.checkup = None;
         self.summarizing = None;
         self.filtering.open = false;
         self.checking.open = false;

@@ -19,6 +19,7 @@ use crate::engine::{Calc, Cell, Format, HAlign, Pos, Tint, Value, date, value};
 use crate::filter;
 use crate::find;
 use crate::grid;
+use crate::health;
 use crate::highlight;
 use crate::import;
 use crate::search;
@@ -103,6 +104,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     workbook::dialog(app, &t, &kit, &mut layer);
     highlight::dialog(app, &t, &kit, &mut layer);
     clean::dialog(app, &t, &kit, &mut layer);
+    health::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
     filter::dialog(app, &t, &kit, &mut layer);

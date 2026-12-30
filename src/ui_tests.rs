@@ -4119,3 +4119,88 @@ fn a_table_goes_to_excel_and_back() {
         assert!(store::Saved::parse(&saved).is_some(), "{id}");
     }
 }
+
+mod health {
+    use super::*;
+    use crate::engine::health::check;
+
+    /// How many false alarms there are in tables with no mistakes in them.
+    #[test]
+    fn samples_templates_and_old_tables_raise_no_alarm() {
+        let mut w = Window::open();
+        for (id, _) in crate::templates::ALL {
+            w.run(id);
+        }
+        let old = WRITTEN_BY_0_2_0.map(|text| {
+            let saved = store::Saved::parse(text).unwrap();
+            Doc::with_sheets("id".into(), saved.title.clone(), 0, saved.sheets())
+        });
+        let mut calc = crate::engine::Calc::default();
+        for doc in w.rt.state.docs.iter().chain(&old) {
+            calc.run(&doc.book(), 46_000.0);
+            let found = check(&doc.book(), &calc, Default::default());
+            let said: Vec<_> = found.iter().map(|f| (f.at(), f.said.as_str())).collect();
+            // The one with everything in it has a 42 that is set to text, below others that aren't.
+            let is_everything = doc.title.starts_with("Everything");
+            let real = [(pos("D6"), "1 number kept as text")];
+            assert_eq!(said, real[..usize::from(is_everything)], "{}", doc.title);
+        }
+    }
+
+    #[test]
+    fn a_mistake_is_shown_and_fixed_in_one_step() {
+        let mut w = Window::blank();
+        w.rt.paste("Cost\n1\n2\n3\n=SUM(A2:A3)");
+        w.frames(2);
+        w.run("sheet-new");
+        w.run("health");
+        assert!(w.rt.find("health-fix-0").is_some());
+        assert!(w.rt.find("health-fix-1").is_none());
+        w.click("health-show-0");
+        assert!(w.rt.state.checkup.is_none());
+        assert_eq!(w.rt.state.doc().sheet().name, "Sheet 1");
+        assert_eq!(w.rt.state.sel().active, pos("A5"));
+        w.run("health");
+        w.click("health-fix-0");
+        assert_eq!(w.input("A5"), "=SUM(A2:A4)");
+        assert!(w.rt.state.checkup.is_some());
+        assert!(w.rt.find("health-fix-0").is_none());
+        w.press(Key::Enter, Mods::NONE);
+        assert!(w.rt.state.checkup.is_none());
+        w.cmd('z');
+        assert_eq!(w.input("A5"), "=SUM(A2:A3)");
+    }
+
+    #[test]
+    fn a_table_changed_meanwhile_is_looked_at_again() {
+        let mut w = Window::blank();
+        w.rt.paste("Cost\n1\n2\n3\n=SUM(A2:A3)");
+        w.frames(2);
+        w.run("health");
+        w.rt.update(|app, tx| app.change_at(0, 0, tx, |s| s.enter(pos("A5"), "=SUM(A2:A4)")));
+        w.click("health-fix-0");
+        assert!(w.rt.find("health-anew").is_some());
+        assert!(w.rt.find("health-fix-0").is_none());
+        assert_eq!(w.input("A5"), "=SUM(A2:A4)");
+    }
+
+    #[test]
+    fn a_sheet_removed_elsewhere_leaves_the_list_open() {
+        let mut w = Window::blank();
+        w.run("sheet-new");
+        w.rt.paste("Cost\n1\n2\n3\n=SUM(A2:A3)");
+        w.frames(2);
+        w.run("sheet-previous");
+        w.run("health");
+        assert!(w.rt.find("health-fix-0").is_some());
+        let id = w.rt.state.doc().id.clone();
+        let mut theirs = store::Saved::of(w.rt.state.doc()).sheets();
+        theirs.truncate(1);
+        let theirs = store::Saved::of(&Doc::with_sheets(id.clone(), "Theirs".into(), 0, theirs));
+        w.rt.update(|app, tx| app.take(&id, theirs, tx));
+        w.frames(2);
+        w.click("health-fix-0");
+        assert!(w.rt.find("health-anew").is_some());
+        assert!(w.rt.find("health-fix-0").is_none());
+    }
+}

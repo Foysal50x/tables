@@ -17,6 +17,7 @@ mod engine;
 mod filter;
 mod find;
 mod grid;
+mod health;
 mod highlight;
 mod import;
 #[cfg(unix)]
@@ -162,6 +163,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "freeze-cols"),
         item!("Table", "unfreeze"),
         item!("Table", "clean"),
+        item!("Table", "health"),
         item!("Table", "summarize"),
         item!("Table", "chart"),
         MenuItem::separator().menu("Table"),

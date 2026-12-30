@@ -9,6 +9,7 @@ pub mod delimited;
 pub mod eval;
 pub mod filter;
 pub mod functions;
+pub mod health;
 pub mod highlight;
 pub mod import;
 pub mod merge;
