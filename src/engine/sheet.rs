@@ -763,7 +763,7 @@ impl Sheet {
     }
 
     /// Whether a cell's formula reads down several rows of this sheet.
-    fn is_total(&self, p: Pos) -> bool {
+    pub fn is_total(&self, p: Pos) -> bool {
         parse::references(self.input(p))
             .iter()
             .any(|(r, _)| r.sheet.is_none() && r.rect().rows() > 1)

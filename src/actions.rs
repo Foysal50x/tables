@@ -214,6 +214,7 @@ impl App {
             || self.workbook.is_some()
             || self.highlighting.is_some()
             || self.cleaning.is_some()
+            || self.checkup.is_some()
             || self.summarizing.is_some()
             || self.commands.open
             || self.filtering.open
@@ -393,6 +394,7 @@ impl App {
             "freeze-cols" => self.freeze(true, tx),
             "unfreeze" => self.change(tx, |s| s.frozen = Frozen::default()),
             "clean" => self.open_clean(),
+            "health" => self.open_health(),
             "summarize" => self.open_summarize(),
             "chart" => self.open_chart(),
             "duplicate" => {
@@ -1171,6 +1173,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("highlight", "Highlight Cells…"))
         .item(PopupItem::new("filter", "Filter…"))
         .item(PopupItem::new("clean", "Clean Up…"))
+        .item(PopupItem::new("health", "Check for Mistakes…"))
         .item(PopupItem::new("summarize", "Summarize…"))
         .item(PopupItem::new("chart", "Add Chart…"))
         .separator();

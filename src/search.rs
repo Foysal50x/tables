@@ -174,7 +174,7 @@ impl App {
     }
 
     /// Shows a cell of any table.
-    fn go_to(&mut self, id: &str, sheet: SheetId, pos: Pos, tx: &mut Tx) {
+    pub fn go_to(&mut self, id: &str, sheet: SheetId, pos: Pos, tx: &mut Tx) {
         // An entry being typed is kept, and a formula doesn't take the cell as a reference.
         self.settle(tx);
         self.select_doc(id, tx);
