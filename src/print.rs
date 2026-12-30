@@ -238,13 +238,43 @@ fn page(app: &App, (from, to): (u32, u32), rows: &[u32], scale: f32) -> Vec<Item
         color: color.hex(),
     };
     let (mut fills, mut lines, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+    let mut merged = Vec::new();
     for (i, row) in rows.iter().enumerate() {
         let y = i as f32 * ROW_H;
         for c in from..to {
             let p = Pos::new(c, *row);
-            let (x, w) = (grid::col_x(sheet, c) - left, sheet.width(c));
+            let block = sheet.block(p);
+            if !block.is_single() {
+                // Drawn once, by the first of them that is on the page.
+                let is_first = c == block.min.col.max(from)
+                    && (i == 0 || !block.contains(Pos::new(c, rows[i - 1])));
+                if !is_first {
+                    continue;
+                }
+            }
+            let end = grid::col_x(sheet, (block.max.col + 1).min(to)) - left;
+            let deep = rows[i..].iter().take_while(|row| **row <= block.max.row);
+            let (x, h) = (grid::col_x(sheet, c) - left, deep.count() as f32 * ROW_H);
+            let w = end - x;
+            // What it shows is on the page it begins on.
+            let is_start =
+                c == block.min.col && app.hidden.place(*row) == app.hidden.place(block.min.row);
+            let p = block.min;
             let style = app.drawn_style(p);
-            if let Some(tint) = style.fill {
+            if !block.is_single() {
+                // Over the lines between them.
+                let [left, top] = at(x, y);
+                merged.push(Item::Fill {
+                    x: left,
+                    y: top,
+                    w: w * scale,
+                    h: h * scale,
+                    color: style.fill.map_or(t.bg, |tint| t.fill(tint)).hex(),
+                });
+                let around = [[x, y], [end, y], [end, y + h], [x, y + h], [x, y]];
+                merged.push(line(&around, 0.7, t.edge));
+            }
+            if let Some(tint) = style.fill.filter(|_| block.is_single()) {
                 let [x, y] = at(x, y);
                 fills.push(Item::Fill {
                     x,
@@ -254,9 +284,10 @@ fn page(app: &App, (from, to): (u32, u32), rows: &[u32], scale: f32) -> Vec<Item
                     color: t.fill(tint).hex(),
                 });
             }
-            if sheet.input(p).is_empty() {
+            if sheet.input(p).is_empty() || !is_start {
                 continue;
             }
+            let y = y + (h - ROW_H) / 2.0;
             match app.calc().value(p) {
                 Value::Spark(ns) => {
                     let points: Vec<_> = (grid::spark_points(&ns, w).into_iter())
@@ -308,6 +339,7 @@ fn page(app: &App, (from, to): (u32, u32), rows: &[u32], scale: f32) -> Vec<Item
         lines.push(line(&[[x, 0.0], [x, tall]], 0.7, t.edge));
     }
     fills.extend(lines);
+    fills.extend(merged);
     fills.extend(texts);
     fills
 }

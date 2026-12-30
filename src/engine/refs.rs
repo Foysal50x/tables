@@ -59,6 +59,19 @@ impl Rect {
             && (self.min.row..=self.max.row).contains(&p.row)
     }
 
+    /// Whether all of another is in it.
+    pub fn holds(&self, other: &Self) -> bool {
+        self.contains(other.min) && self.contains(other.max)
+    }
+
+    /// Whether any cell is in both.
+    pub fn meets(&self, other: &Self) -> bool {
+        self.min.col <= other.max.col
+            && other.min.col <= self.max.col
+            && self.min.row <= other.max.row
+            && other.min.row <= self.max.row
+    }
+
     pub fn is_single(&self) -> bool {
         self.min == self.max
     }
@@ -66,12 +79,26 @@ impl Rect {
     /// Follows its cells as rows or columns are inserted or deleted. A side at the last row or
     /// column a sheet can have stays there. `None` when every cell is gone.
     pub fn spliced(&self, edit: Splice) -> Option<Self> {
+        let is_open = if edit.cols {
+            self.max.col + 1 == MAX_COLS
+        } else {
+            self.max.row + 1 == MAX_ROWS
+        };
+        self.remapped(edit, is_open)
+    }
+
+    /// The same for a block of cells, whose sides all move.
+    pub fn block_spliced(&self, edit: Splice) -> Option<Self> {
+        self.remapped(edit, false)
+    }
+
+    /// `is_open` keeps its far side where it is.
+    fn remapped(&self, edit: Splice, is_open: bool) -> Option<Self> {
         let (lo, hi, max) = if edit.cols {
             (self.min.col, self.max.col, MAX_COLS)
         } else {
             (self.min.row, self.max.row, MAX_ROWS)
         };
-        let is_open = hi + 1 == max;
         let first = if is_open && lo == 0 {
             0
         } else {
@@ -97,12 +124,18 @@ impl Rect {
 
     /// Follows its cells as rows are removed, as [`Rect::spliced`] does.
     pub fn without(&self, gone: &Gone) -> Option<Self> {
-        let is_open = self.max.row + 1 == MAX_ROWS;
-        let (first, last) = if is_open {
-            (gone.before(self.min.row), self.max.row)
-        } else {
-            gone.span(self.min.row, self.max.row)?
-        };
+        if self.max.row + 1 < MAX_ROWS {
+            return self.block_without(gone);
+        }
+        Some(Self {
+            min: Pos::new(self.min.col, gone.before(self.min.row)),
+            max: self.max,
+        })
+    }
+
+    /// The same for a block of cells, whose sides all move.
+    pub fn block_without(&self, gone: &Gone) -> Option<Self> {
+        let (first, last) = gone.span(self.min.row, self.max.row)?;
         Some(Self {
             min: Pos::new(self.min.col, first),
             max: Pos::new(self.max.col, last),

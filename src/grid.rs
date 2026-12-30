@@ -162,16 +162,23 @@ pub fn arrow(key: &Key) -> Option<(i32, i32)> {
 
 /// Where so many columns and rows in view from `p` is.
 pub fn step(app: &App, p: Pos, (dc, dr): (i32, i32)) -> Pos {
+    // Past all of the merged cells it may be one of, and to the first of those it comes to.
+    let sheet = app.sheet();
+    let from = sheet.block(p);
+    let p = Pos::new(
+        if dc > 0 { from.max.col } else { p.col },
+        if dr > 0 { from.max.row } else { p.row },
+    );
     let to =
         |at: u32, d: i32, n: u32| (i64::from(at) + i64::from(d)).clamp(0, i64::from(n) - 1) as u32;
-    let col = to(p.col, dc, app.sheet().cols());
+    let col = to(p.col, dc, sheet.cols());
     if dr == 0 {
-        return Pos::new(col, p.row);
+        return sheet.block(Pos::new(col, p.row)).min;
     }
     // From a row out of view, the first one down is the one that stands in its place.
     let dr = dr - i32::from(dr > 0 && app.hidden.has(p.row));
     let row = app.hidden.at(to(app.hidden.place(p.row), dr, places(app)));
-    Pos::new(col, row)
+    sheet.block(Pos::new(col, row)).min
 }
 
 /// Where a cell's corner is among the cells that scroll. One that is kept is as if at their start.
@@ -217,23 +224,25 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     // Room past the cell for the fill handle, which hangs 6pt over its corner. The last row and
     // column have no handle, and nothing to scroll past.
     let hang = |at: u32, n: u32| if at + 1 < n { 6.0 } else { 0.0 };
-    let x0 = col_x(sheet, p.col);
+    let Rect { min, max } = sheet.block(p);
+    let x0 = col_x(sheet, min.col);
     let kept = kept_width(app);
-    let x = if p.col < kept_cols(app) {
+    let x = if max.col < kept_cols(app) {
         sx
     } else {
         nudge(
             sx,
-            x0 - kept,
-            x0 - kept + sheet.width(p.col) + hang(p.col, sheet.cols()),
+            x0.max(kept) - kept,
+            col_x(sheet, max.col + 1) - kept + hang(max.col, sheet.cols()),
             w - GUTTER - kept,
         )
     };
-    let y = match app.hidden.place(p.row).checked_sub(kept_rows(app)) {
-        Some(r) => nudge(
+    let place = |row: u32| app.hidden.place(row).checked_sub(kept_rows(app));
+    let y = match place(max.row) {
+        Some(last) => nudge(
             sy,
-            r as f32 * ROW_H,
-            (r + 1) as f32 * ROW_H + hang(p.row, sheet.rows()),
+            place(min.row).unwrap_or(0) as f32 * ROW_H,
+            (last + 1) as f32 * ROW_H + hang(max.row, sheet.rows()),
             h - strip_height(app),
         ),
         None => sy,
@@ -344,6 +353,7 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
                 }
                 _ => {
                     app.select(if extend { from } else { p }, p);
+                    let p = app.sel().far;
                     if !extend && app.viewing.is_none() && on_box(app, p, x) {
                         app.hold = Some(Hold::Check(p));
                         return;
@@ -360,7 +370,7 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
         Phase::Move => {
             let active = app.sel().active;
             match app.hold {
-                Some(Hold::Check(from)) if from == p => return,
+                Some(Hold::Check(from)) if app.sheet().block(from).contains(p) => return,
                 Some(Hold::Select | Hold::Check(_)) => {
                     app.hold = Some(Hold::Select);
                     app.select(active, p);
@@ -408,7 +418,8 @@ fn on_box(app: &App, p: Pos, x: f32) -> bool {
         app.scroll.get()[0]
     };
     let cell = app.viewport[0] + GUTTER + col_x(sheet, p.col) - scrolled;
-    let left = cell + box_left(sheet.style(p).align, sheet.width(p.col));
+    let wide = col_x(sheet, sheet.block(p).max.col + 1) - col_x(sheet, p.col);
+    let left = cell + box_left(sheet.style(p).align, wide);
     (left - 3.0..=left + BOX + 3.0).contains(&x)
 }
 
@@ -461,7 +472,7 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
     if app.viewing.is_some() {
         return;
     }
-    let src = app.sel().rect();
+    let src = app.selected();
     let from = (src.max.col < kept_cols(app), src.max.row < first_row(app));
     let p = cell_at(app, d.window[0], d.window[1], from);
     match d.phase {
@@ -525,6 +536,8 @@ fn fitted_width(app: &App, col: u32) -> f32 {
     let widest = sheet
         .filled(all)
         .into_iter()
+        // Merged cells share more than this column's width.
+        .filter(|p| sheet.block(*p).cols() == 1)
         .map(|p| text_width(&app.calc().display(sheet, p), sheet.style(p).bold))
         .fold(0.0, f32::max);
     if widest == 0.0 {
@@ -542,7 +555,7 @@ fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
     let sheet = app.sheet();
     let last = Pos::new(sheet.cols() - 1, sheet.rows() - 1);
     let letters = zone == Zone::Strip && at.y - app.viewport[1] < HEAD_H;
-    if !app.sel().rect().contains(p) {
+    if !app.selected().contains(p) {
         match zone {
             Zone::Gutter => app.select(Pos::new(0, p.row), Pos::new(last.col, p.row)),
             _ if letters => app.select(Pos::new(p.col, 0), Pos::new(p.col, last.row)),
@@ -623,13 +636,15 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
         // The empty cells of rows a rule fills.
         let rows = layer.shown().filter(|row| app.marks.has_row(*row));
         for p in rows.map(|row| Pos::new(c, row)) {
-            if let Some(tint) = app.marks.fill(p).filter(|_| sheet.cell(p).is_none()) {
+            let is_bare = sheet.cell(p).is_none() && sheet.merged(p).is_none();
+            if let Some(tint) = app.marks.fill(p).filter(|_| is_bare) {
                 out.push(filled(p.row, tint));
             }
         }
         let cells = (layer.shown())
             .map(|row| Pos::new(c, row))
-            .filter_map(|p| Some((p, sheet.cell(p)?)));
+            .filter_map(|p| Some((p, sheet.cell(p)?)))
+            .filter(|(p, _)| sheet.merged(*p).is_none());
         for (p, cell) in cells {
             let y = layer.y(p.row);
             if let Some(tint) = app.marks.fill(p).or(cell.style.fill) {
@@ -664,6 +679,11 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
         x += sheet.width(c);
         out.push(el().absolute(x - hair, y0).size(hair, y1 - y0).fill(t.line));
     }
+    for r in sheet.merges().iter().map(|m| m.range) {
+        if meets(layer, r) {
+            merged(app, t, hair, layer, r, (&mut out, &mut texts));
+        }
+    }
     // Long text entered left of the view still runs into it.
     for row in layer.shown() {
         let before = sheet
@@ -673,10 +693,12 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             .is_some();
         if before
             && sheet.input(Pos::new(cols.0, row)).is_empty()
+            && sheet.merged(Pos::new(cols.0, row)).is_none()
             && let Some(p) = (0..cols.0)
                 .rev()
                 .map(|c| Pos::new(c, row))
-                .find(|p| !sheet.input(*p).is_empty())
+                .find(|p| !sheet.input(*p).is_empty() || sheet.merged(*p).is_some())
+                .filter(|p| sheet.merged(*p).is_none())
         {
             texts.push(cell_text(
                 app,
@@ -691,6 +713,48 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     out.extend(texts);
     out.extend(marks(app, t, layer));
     out
+}
+
+/// Draws merged cells over the lines between them. Those a layer cuts are drawn whole in each, so
+/// that they meet at the edge.
+fn merged(
+    app: &App,
+    t: &Theme,
+    hair: f32,
+    layer: Layer,
+    r: Rect,
+    (out, texts): (&mut Vec<El>, &mut Vec<El>),
+) {
+    let (sheet, p) = (app.sheet(), r.min);
+    let (x, y) = (col_x(sheet, r.min.col), layer.y(r.min.row));
+    let (w, h) = (col_x(sheet, r.max.col + 1) - x, layer.y(r.max.row + 1) - y);
+    // A filter hides all their rows.
+    if h <= 0.0 {
+        return;
+    }
+    let tint = app.marks.fill(p).or(sheet.style(p).fill);
+    out.push(
+        el().key(format!("merged-{p}"))
+            .absolute(x, y)
+            .size(w, h)
+            .fill(tint.map_or(t.bg, |tint| t.fill(tint)))
+            .inert(),
+    );
+    let is_filled = !sheet.input(p).is_empty();
+    if is_filled && app.is_hit(p) {
+        out.push(
+            el().key(format!("hit-{p}"))
+                .absolute(x, y)
+                .size(w - hair, h - hair)
+                .fill(t.found()),
+        );
+    }
+    out.push(el().absolute(x, y + h - hair).size(w, hair).fill(t.line));
+    out.push(el().absolute(x + w - hair, y).size(hair, h).fill(t.line));
+    if is_filled && app.editing_here().is_none_or(|e| e.pos != p) {
+        texts.push(cell_text(app, t, p, x, y + (h - ROW_H) / 2.0, w));
+        texts.extend((app.broken.contains(&p)).then(|| check::mark(t, p, (x + w, y))));
+    }
 }
 
 /// What may reach past a layer's edge: the fill handle and the open cell.
@@ -714,13 +778,14 @@ fn over(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
             out.push(fill_handle(t, at).key("fill-handle").label("Fill handle"));
         }
     }
-    let active = app.sel().active;
-    if meets(layer, Rect::cell(active)) && app.can_choose() {
-        let corner = (col_x(app.sheet(), active.col + 1), layer.y(active.row));
+    let active = app.sheet().block(app.sel().active);
+    let corner = Pos::new(active.max.col, active.min.row);
+    if meets(layer, Rect::cell(corner)) && app.can_choose() {
+        let corner = (col_x(app.sheet(), corner.col + 1), layer.y(corner.row));
         out.push(check::opener(t, corner));
     }
     if let Some(e) = app.editing_here()
-        && meets(layer, Rect::cell(e.pos))
+        && meets(layer, app.sheet().block(e.pos))
     {
         out.push(editor(app, t, layer, e.pos, e.place));
     }
@@ -806,11 +871,13 @@ pub fn shown(app: &App, t: &Theme, p: Pos, x: f32, w: f32) -> Shown {
                 style.bold,
             );
         }
-    } else if need > room && align != HAlign::Center {
+    } else if need > room && align != HAlign::Center && sheet.merged(p).is_none() {
         // Text runs on over empty neighbours.
         let free = |c: u32| {
             let q = Pos::new(c, p.row);
-            sheet.input(q).is_empty() && app.editing_here().is_none_or(|e| e.pos != q)
+            sheet.input(q).is_empty()
+                && sheet.merged(q).is_none()
+                && app.editing_here().is_none_or(|e| e.pos != q)
         };
         let mut c = p.col;
         while need > w - 2.0 * PAD {
@@ -898,8 +965,7 @@ fn squeeze(n: f64, format: Format, decimals: Option<u8>, room: f32, bold: bool) 
 /// The selection, the fill preview, the copied block, and references in the open formula.
 fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
     let mut out = Vec::new();
-    let sel = app.sel();
-    let r = sel.rect();
+    let r = app.selected();
     if let Some(c) = &app.clip
         && c.doc == app.doc().id
         && c.sheet == app.doc().sheet().id
@@ -923,6 +989,11 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                     continue;
                 }
                 let r = app.sheet().trim(clamp(app, reference.rect()));
+                let r = if r.is_single() {
+                    app.sheet().block(r.min)
+                } else {
+                    r
+                };
                 if meets(layer, r) {
                     let c = t.reference(i);
                     out.push(
@@ -935,10 +1006,10 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                 }
             }
         }
-        if e.place == Place::Bar && app.editing_here().is_some() && meets(layer, Rect::cell(e.pos))
-        {
+        let at = app.sheet().block(e.pos);
+        if e.place == Place::Bar && app.editing_here().is_some() && meets(layer, at) {
             out.push(
-                boxed(app, layer, Rect::cell(e.pos))
+                boxed(app, layer, at)
                     .key("selection")
                     .border(2.0, t.accent)
                     .radius(2.0),
@@ -949,14 +1020,15 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
     if !meets(layer, r) {
         return out;
     }
-    if !r.is_single() {
+    if !app.sel().rect().is_single() {
         out.push(
             boxed(app, layer, r)
                 .key("range")
                 .fill(t.accent.alpha(if t.dark { 0.16 } else { 0.09 })),
         );
-        if meets(layer, Rect::cell(sel.active)) {
-            let one = boxed(app, layer, Rect::cell(sel.active));
+        let active = app.sheet().block(app.sel().active);
+        if meets(layer, active) && r.holds(&active) {
+            let one = boxed(app, layer, active);
             out.push(one.key("active").border(1.0, t.accent.alpha(0.6)));
         }
     }
@@ -986,7 +1058,7 @@ fn handle_corner(app: &App) -> Option<Pos> {
     if app.viewing.is_some() {
         return None;
     }
-    let r = app.sel().rect();
+    let r = app.selected();
     let whole = r.max.row + 1 == app.sheet().rows() || r.max.col + 1 == app.sheet().cols();
     (app.editing.is_none() && !whole).then_some(r.max)
 }
@@ -1018,7 +1090,10 @@ fn clamp(app: &App, r: Rect) -> Rect {
 fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     let sheet = app.sheet();
     let style = app.drawn_style(p);
-    let (x, y, w) = (col_x(sheet, p.col), layer.y(p.row), sheet.width(p.col));
+    let max = sheet.block(p).max;
+    let (x, y) = (col_x(sheet, p.col), layer.y(p.row));
+    let w = col_x(sheet, max.col + 1) - x;
+    let h = (layer.y(max.row + 1) - y).max(ROW_H);
     // Typing in the cell covers its fill.
     let fill = style.fill.filter(|_| place == Place::Bar);
     let ink = style.color.map_or(t.text_on(fill), |c| t.ink(c));
@@ -1030,7 +1105,7 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
             .truncate_fade()
             .align_y(Align::Center)
             .absolute(x, y)
-            .size(w, ROW_H)
+            .size(w, h)
             .px(PAD)
             .inert();
     }
@@ -1045,7 +1120,7 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     let w = want.min(edge - x).max(w);
     el().key("editor")
         .absolute(x - 1.0, y - 1.0)
-        .size(w + 2.0, ROW_H + 2.0)
+        .size(w + 2.0, h + 2.0)
         .fill(t.bg)
         .border(2.0, t.accent)
         .radius(4.0)
@@ -1069,7 +1144,7 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
 
 fn letters(app: &App, t: &Theme, cols: (u32, u32)) -> Vec<El> {
     let sheet = app.sheet();
-    let sel = app.sel().rect();
+    let sel = app.selected();
     let mut out = Vec::new();
     let mut x = col_x(sheet, cols.0);
     for c in cols.0..cols.1 {
@@ -1123,7 +1198,7 @@ fn heading(t: &Theme, on: bool, label: String) -> El {
 
 pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let sheet = app.sheet();
-    let sel = app.sel().rect();
+    let sel = app.selected();
     let (width, top) = (col_x(sheet, sheet.cols()), strip_height(app));
     let (cols, rows, wide) = (kept_cols(app), kept_rows(app), kept_width(app));
     let height = (places(app) - rows) as f32 * ROW_H;

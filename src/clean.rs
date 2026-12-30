@@ -81,11 +81,10 @@ impl App {
             crate::engine::Pos::new(0, 0),
             crate::engine::Pos::new(cols.max(1) - 1, rows.max(1) - 1),
         );
-        let r = self.sel().rect();
-        if r.is_single() {
+        if self.sel().rect().is_single() {
             return all;
         }
-        let mut r = sheet.trim(r);
+        let mut r = sheet.trim(self.selected());
         // Cells past the last in use hold nothing to clean.
         r.max.col = r.max.col.min(all.max.col).max(r.min.col);
         r.max.row = r.max.row.min(all.max.row).max(r.min.row);

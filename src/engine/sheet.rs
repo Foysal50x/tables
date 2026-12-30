@@ -15,6 +15,7 @@ use super::date::{self, Order};
 use super::eval::{Computed, Env, Values};
 use super::filter::{Filter, Filters, Hidden};
 use super::highlight::{RULE_LIMIT, Rule, Rules};
+use super::merge::{MERGE_LIMIT, Merge, Merges};
 use super::parse::{self, Expr};
 use super::refs::{Gone, Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
@@ -258,6 +259,7 @@ pub struct Sheet {
     filters: Filters,
     checks: Checks,
     charts: Charts,
+    merges: Merges,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     /// Beside what `header` keeps in view. These are sorted like any others.
@@ -276,6 +278,7 @@ impl PartialEq for Sheet {
             && (Rc::ptr_eq(&self.filters, &other.filters) || self.filters == other.filters)
             && (Rc::ptr_eq(&self.checks, &other.checks) || self.checks == other.checks)
             && (Rc::ptr_eq(&self.charts, &other.charts) || self.charts == other.charts)
+            && (Rc::ptr_eq(&self.merges, &other.merges) || self.merges == other.merges)
             && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
     }
 }
@@ -289,6 +292,7 @@ impl Default for Sheet {
             filters: Rc::default(),
             checks: Rc::default(),
             charts: Rc::default(),
+            merges: Rc::default(),
             header: false,
             frozen: Frozen::default(),
             cols: START_COLS,
@@ -374,11 +378,98 @@ impl Sheet {
         self.grow();
     }
 
-    /// One past the last column and row that hold anything.
+    pub fn merges(&self) -> &[Merge] {
+        &self.merges
+    }
+
+    /// Sets which cells are merged. A merge that would hide what a cell holds is left out.
+    pub fn set_merges(&mut self, mut merges: Vec<Merge>) {
+        merges.retain(|m| {
+            let mut filled = self.filled(m.range).into_iter();
+            !filled.any(|p| p != m.range.min && !self.input(p).is_empty())
+        });
+        merges.truncate(MERGE_LIMIT);
+        self.merges = Rc::new(merges);
+        self.grow();
+    }
+
+    /// The merged cells that `p` is one of.
+    pub fn merged(&self, p: Pos) -> Option<Rect> {
+        (self.merges.iter().map(|m| m.range)).find(|r| r.contains(p))
+    }
+
+    /// Whether `p` is merged into another cell, which is the one that shows.
+    pub fn is_covered(&self, p: Pos) -> bool {
+        self.merged(p).is_some_and(|r| r.min != p)
+    }
+
+    /// A cell, with those merged with it.
+    pub fn block(&self, p: Pos) -> Rect {
+        self.merged(p).unwrap_or(Rect::cell(p))
+    }
+
+    /// Whether a rect is whole rows or columns.
+    pub fn has_lines(&self, r: Rect) -> bool {
+        (r.min.row == 0 && r.max.row + 1 >= self.rows)
+            || (r.min.col == 0 && r.max.col + 1 >= self.cols)
+    }
+
+    /// A rect grown until it cuts no merged cells in two. Whole rows and columns stay as they are:
+    /// a title merged across the sheet would otherwise make every column all of them.
+    pub fn whole(&self, mut r: Rect) -> Rect {
+        if self.has_lines(r) {
+            return r;
+        }
+        let cut =
+            |r: Rect| (self.merges.iter().map(|m| m.range)).find(|m| m.meets(&r) && !r.holds(m));
+        while let Some(m) = cut(r) {
+            r = Rect {
+                min: Pos::new(r.min.col.min(m.min.col), r.min.row.min(m.min.row)),
+                max: Pos::new(r.max.col.max(m.max.col), r.max.row.max(m.max.row)),
+            };
+        }
+        r
+    }
+
+    /// Makes one cell of a rect, in place of any merges in it. The first of its cells that holds
+    /// something moves to the top left, and what the others hold goes. What is past the last column
+    /// or row a sheet can have is left out.
+    pub fn merge(&mut self, mut r: Rect) {
+        r.max.col = r.max.col.min(MAX_COLS - 1);
+        r.max.row = r.max.row.min(MAX_ROWS - 1);
+        if r.is_single() {
+            return;
+        }
+        let kept = r.iter().find(|p| !self.input(*p).is_empty());
+        if let Some(cell) = kept.and_then(|p| self.cell(p).cloned()) {
+            self.clear(r);
+            self.put(r.min, cell);
+        }
+        let merges = Rc::make_mut(&mut self.merges);
+        merges.retain(|m| !m.range.meets(&r));
+        merges.push(Merge { range: r });
+        self.grow();
+    }
+
+    /// Takes apart the merges that are wholly in a rect.
+    pub fn unmerge(&mut self, r: Rect) {
+        if self.has_merges(r) {
+            Rc::make_mut(&mut self.merges).retain(|m| !r.holds(&m.range));
+        }
+    }
+
+    /// Whether any merge is wholly in a rect.
+    pub fn has_merges(&self, r: Rect) -> bool {
+        self.merges.iter().any(|m| r.holds(&m.range))
+    }
+
+    /// One past the last column and row that hold anything, or are merged with ones that could.
     pub fn used(&self) -> (u32, u32) {
         let cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);
         let rows = self.cells.keys().map(|p| p.row + 1).max().unwrap_or(0);
-        (cols, rows)
+        (self.merges.iter().map(|m| m.range.max)).fold((cols, rows), |(cols, rows), max| {
+            (cols.max(max.col + 1), rows.max(max.row + 1))
+        })
     }
 
     /// Room to keep going past the last thing entered, and for the charts, which would otherwise
@@ -400,9 +491,14 @@ impl Sheet {
         }
     }
 
+    /// Sets a cell. Something put in one that is merged into another would be out of sight, so that
+    /// takes them apart.
     pub fn put(&mut self, p: Pos, cell: Cell) {
         if p.col >= MAX_COLS || p.row >= MAX_ROWS {
             return;
+        }
+        if !cell.input.is_empty() && self.is_covered(p) {
+            Rc::make_mut(&mut self.merges).retain(|m| !m.range.contains(p));
         }
         let cells = Rc::make_mut(&mut self.cells);
         if cell.is_blank() {
@@ -492,6 +588,7 @@ impl Sheet {
                 && before != cell.style.format
                 && cell.input.is_empty()
                 && !(self.header && p.row == 0)
+                && !self.is_covered(p)
             {
                 cell.input = "FALSE".into();
             }
@@ -502,7 +599,7 @@ impl Sheet {
     /// Whether a cell's checkbox is checked. `None` when it isn't one, or a formula decides.
     pub fn checked(&self, p: Pos) -> Option<bool> {
         let cell = self.cells.get(&p)?;
-        if cell.style.format != Format::Checkbox || cell.is_formula() {
+        if cell.style.format != Format::Checkbox || cell.is_formula() || self.is_covered(p) {
             return None;
         }
         match value::parse_literal(&cell.input).0 {
@@ -536,6 +633,7 @@ impl Sheet {
 
     /// Inserts or deletes whole rows or columns, and every formula follows the cells it named.
     pub fn splice(&mut self, edit: Splice) {
+        self.keep_shown(|p| edit.moved_pos(p));
         let old = std::mem::take(Rc::make_mut(&mut self.cells));
         let cells = old
             .into_iter()
@@ -572,6 +670,10 @@ impl Sheet {
             let charts = self.charts.iter().cloned();
             self.charts = Rc::new(charts.filter_map(|c| c.spliced(edit)).collect());
         }
+        if !self.merges.is_empty() {
+            let merges = self.merges.iter().filter_map(|m| m.spliced(edit));
+            self.set_merges(merges.collect());
+        }
         let resize = |n: u32, min: u32, max: u32| {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
@@ -585,8 +687,25 @@ impl Sheet {
         self.grow();
     }
 
+    /// Moves what merged cells show out of a top left cell that is about to be deleted, to the
+    /// first of them that stays. `moved` says where a cell goes.
+    fn keep_shown(&mut self, moved: impl Fn(Pos) -> Option<Pos>) {
+        for m in self.merges.clone().iter() {
+            let first = m.range.min;
+            if moved(first).is_some() {
+                continue;
+            }
+            if let Some(cell) = self.cell(first).cloned()
+                && let Some(to) = m.range.iter().find(|p| moved(*p).is_some())
+            {
+                Rc::make_mut(&mut self.cells).insert(to, cell);
+            }
+        }
+    }
+
     /// Removes rows, as deleting them one by one would, in one pass.
     pub fn remove_rows(&mut self, gone: &Gone) {
+        self.keep_shown(|p| gone.moved(p.row).map(|row| Pos::new(p.col, row)));
         let old = std::mem::take(Rc::make_mut(&mut self.cells));
         let cells = (old.into_iter())
             .filter_map(|(p, mut c)| {
@@ -613,6 +732,10 @@ impl Sheet {
         if !self.charts.is_empty() {
             let charts = self.charts.iter().cloned();
             self.charts = Rc::new(charts.filter_map(|c| c.without(gone)).collect());
+        }
+        if !self.merges.is_empty() {
+            let merges = self.merges.iter().filter_map(|m| m.without(gone));
+            self.set_merges(merges.collect());
         }
         self.frozen.rows = gone.kept(self.frozen.rows);
         self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);
@@ -736,7 +859,8 @@ impl Sheet {
     }
 
     /// Extends `src` over `dst` (which contains it) as dragging the fill handle does: formulas
-    /// shift, sequences continue, and anything else repeats. Rows out of view are passed over.
+    /// shift, sequences continue, and anything else repeats. Rows out of view are passed over, and
+    /// so are cells merged into others.
     pub fn fill(&mut self, src: Rect, dst: Rect, hidden: &Hidden) {
         let vertical = dst.min.col == src.min.col && dst.max.col == src.max.col;
         let rows = |r: Rect| hidden.within((r.min.row, r.max.row + 1)).collect();
@@ -763,7 +887,7 @@ impl Sheet {
                 .collect();
             let series = Series::detect(&cells);
             for (k, &i) in to.iter().enumerate() {
-                if (start..start + from.len()).contains(&k) {
+                if (start..start + from.len()).contains(&k) || self.is_covered(at(i)) {
                     continue;
                 }
                 let offset = k as i64 - start as i64;

@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 17] = [
+const UNREADABLE: [&str; 19] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1026,6 +1026,8 @@ const UNREADABLE: [&str; 17] = [
     include_str!("../fixtures/unreadable/backward-check.table"),
     include_str!("../fixtures/unreadable/charts-in-version-6.table"),
     include_str!("../fixtures/unreadable/huge-chart.table"),
+    include_str!("../fixtures/unreadable/merges-in-version-7.table"),
+    include_str!("../fixtures/unreadable/merges-over-each-other.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -3830,6 +3832,193 @@ mod charts {
         w.run("clear");
         w.frames(2);
         assert_eq!(crate::print::lay_out(&w.rt.state).unwrap().pages.len(), 1);
+    }
+}
+
+mod merges {
+    use super::*;
+    use crate::engine::refs::Gone;
+    use crate::engine::{Sheet, Splice};
+
+    fn ranges(s: &Sheet) -> Vec<String> {
+        s.merges().iter().map(|m| m.range.to_string()).collect()
+    }
+
+    /// `Q1` over the three columns of a table, merged.
+    fn titled() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("\tQ1\t\nb\t2\tx\na\t1\ty");
+        w.frames(2);
+        w.drag(w.at("A1"), w.at("C1"));
+        w.run("merge");
+        w.frames(2);
+        w
+    }
+
+    #[test]
+    fn merged_cells_are_one_to_select_type_in_and_undo() {
+        let mut w = titled();
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+        assert_eq!(w.shown("A1"), "Q1");
+        assert_eq!(w.selected(), "A1");
+        // Pressing any of them selects them all, and arrows step over them.
+        w.click_cell("C1");
+        assert_eq!(w.rt.state.selected().to_string(), "A1:C1");
+        w.press(Key::Right, Mods::default());
+        assert_eq!(w.selected(), "D1");
+        w.press(Key::Left, Mods::default());
+        assert_eq!(w.selected(), "A1");
+        w.press(Key::Down, Mods::default());
+        assert_eq!(w.selected(), "A2");
+        // A selection never cuts them in two.
+        w.drag(w.at("B2"), w.at("B1"));
+        assert_eq!(w.rt.state.selected().to_string(), "A1:C2");
+
+        w.click_cell("B1");
+        w.keys("Spring\n");
+        assert_eq!(w.shown("A1"), "Spring");
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+        for _ in 0..2 {
+            w.run("undo");
+        }
+        assert!(w.rt.state.sheet().merges().is_empty());
+        assert_eq!(w.shown("B1"), "Q1");
+    }
+
+    #[test]
+    fn merged_cells_are_copied_and_moved_whole() {
+        let mut w = titled();
+        w.run("copy");
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        w.click_cell("A6");
+        w.rt.paste(&text);
+        w.frames(2);
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "A6:C6"]);
+        assert_eq!(w.shown("A6"), "Q1");
+
+        w.run("cut");
+        w.click_cell("B9");
+        w.rt.paste(&text);
+        w.frames(2);
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "B9:D9"]);
+        assert_eq!((w.shown("A6"), w.shown("B9")), ("".into(), "Q1".into()));
+
+        // One value goes in as it would in a single cell.
+        w.click_cell("B1");
+        w.rt.paste("New");
+        w.frames(2);
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "B9:D9"]);
+        assert_eq!(w.shown("A1"), "New");
+        // Filling goes over the ones that don't show.
+        w.click_cell("A1");
+        w.run("fill-right");
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "B9:D9"]);
+        // More than one would be out of sight in them.
+        w.rt.paste("One\tTwo");
+        w.frames(2);
+        assert_eq!(ranges(w.rt.state.sheet()), ["B9:D9"]);
+        assert_eq!(w.shown("B1"), "Two");
+    }
+
+    #[test]
+    fn a_formula_names_merged_cells_whole() {
+        let mut w = titled();
+        w.click_cell("E5");
+        w.keys("=");
+        w.drag(w.at("B1"), w.at("C1"));
+        assert_eq!(w.rt.state.input.text, "=A1");
+        w.drag(w.at("B1"), w.at("D2"));
+        assert_eq!(w.rt.state.input.text, "=A1:D2");
+    }
+
+    #[test]
+    fn pasted_merges_stay_within_what_a_sheet_can_have() {
+        use crate::engine::refs::{MAX_COLS, MAX_ROWS};
+        let mut w = titled();
+        w.run("copy");
+        let text = w.rt.state.clip.as_ref().unwrap().text.clone();
+        let paste = |w: &mut Window, from: Pos, to: Pos| {
+            w.rt.update(|app, tx| {
+                app.change(tx, |s| {
+                    s.enter(Pos::new(4, 1100), "last");
+                    s.enter(Pos::new(MAX_COLS - 1, 0), "last");
+                });
+                app.select(from, to);
+            });
+            w.rt.paste(&text);
+            w.frames(2);
+        };
+        // One more than there can be: nothing is pasted.
+        paste(&mut w, pos("A1"), pos("C1001"));
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+        assert_eq!(w.shown("A2"), "b");
+        let end = Pos::new(MAX_COLS - 2, 5);
+        paste(&mut w, end, end);
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1", "ZY6:ZZ6"]);
+        let saved = store::Saved::of(w.rt.state.doc()).json();
+        assert!(store::Saved::parse(&saved).is_some());
+
+        // A block at the end goes with its cells.
+        let mut s = Sheet::default();
+        s.merge(crate::engine::Rect::new(
+            Pos::new(0, MAX_ROWS - 2),
+            Pos::new(0, MAX_ROWS - 1),
+        ));
+        let mut t = s.clone();
+        s.splice(Splice {
+            cols: false,
+            at: MAX_ROWS - 1,
+            count: -1,
+        });
+        t.remove_rows(&Gone::new(&[MAX_ROWS - 1]));
+        assert!(s.merges().is_empty() && t.merges().is_empty());
+    }
+
+    #[test]
+    fn a_sort_leaves_merged_cells_alone() {
+        let mut w = titled();
+        w.click_cell("A2");
+        w.run("sort-up");
+        assert_eq!((w.shown("A1"), w.shown("A2")), ("Q1".into(), "b".into()));
+        w.drag(w.at("A2"), w.at("C3"));
+        w.run("sort-up");
+        assert_eq!((w.shown("A2"), w.shown("C2")), ("a".into(), "y".into()));
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+    }
+
+    #[test]
+    fn merged_cells_are_saved_and_follow_what_is_inserted_and_deleted() {
+        let written = include_str!("../fixtures/v8/trip.table");
+        let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        assert_eq!(store::Saved::of(&doc).json(), written);
+        let mut s = doc.sheets[0].grid.clone();
+        let edit = |cols, at, count| Splice { cols, at, count };
+        s.splice(edit(true, 1, 1));
+        assert_eq!(ranges(&s), ["A1:D1", "A2:A4"]);
+        // The first column goes, and what they show stays.
+        s.splice(edit(true, 0, -1));
+        assert_eq!(ranges(&s), ["A1:C1"]);
+        assert_eq!(s.input(pos("A1")), "Trip");
+
+        let mut s = doc.sheets[0].grid.clone();
+        s.remove_rows(&Gone::new(&[1]));
+        assert_eq!(ranges(&s), ["A1:C1", "A2:A3"]);
+        assert_eq!(s.input(pos("A2")), "Food");
+        s.enter(pos("A3"), "seen");
+        assert_eq!(ranges(&s), ["A1:C1"]);
+    }
+
+    #[test]
+    fn merged_cells_go_to_excel_and_back() {
+        let mut w = titled();
+        let (bytes, notes) = crate::workbook::written(w.rt.state.doc());
+        assert!(notes.is_empty());
+        importing::picked(&mut w, "import", "Mine.xlsx", &bytes);
+        w.click("book-go");
+        w.frames(2);
+        assert_eq!(w.rt.state.doc().title, "Mine");
+        assert_eq!(ranges(w.rt.state.sheet()), ["A1:C1"]);
+        assert_eq!(w.shown("A1"), "Q1");
     }
 }
 

@@ -55,6 +55,8 @@ pub struct Clip {
     pub doc: String,
     pub sheet: SheetId,
     pub rect: Rect,
+    /// The merged cells in it.
+    pub merges: Vec<Rect>,
     /// The rows of it that were in view, which are those copied.
     pub rows: Vec<u32>,
     pub cells: Vec<Cell>,
@@ -303,8 +305,22 @@ impl App {
         self.book.on(self.doc().active())
     }
 
+    /// What is selected on the sheet on screen, by its two corners. Merged cells are selected by
+    /// the one that shows.
     pub fn sel(&self) -> Selection {
-        self.doc().sheet().sel
+        let (sheet, sel) = (self.sheet(), self.doc().sheet().sel);
+        if sheet.has_lines(sel.rect()) {
+            return sel;
+        }
+        Selection {
+            active: sheet.block(sel.active).min,
+            far: sheet.block(sel.far).min,
+        }
+    }
+
+    /// All the cells that are selected.
+    pub fn selected(&self) -> Rect {
+        self.sheet().whole(self.sel().rect())
     }
 
     fn show(&mut self, i: usize) {
