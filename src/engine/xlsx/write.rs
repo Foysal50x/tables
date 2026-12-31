@@ -210,6 +210,7 @@ impl Writer<'_, '_> {
         self.notes
             .add("Lists and limits of allowed values", sheet.checks().len());
         self.notes.add("Charts", sheet.charts().len());
+        self.notes.add("Scenarios", sheet.scenarios().sets.len());
         out
     }
 

@@ -94,6 +94,7 @@ const ALL: &[Named] = &[
     ("why", "Why Did This Change?…", ""),
     ("summarize", "Summarize…", ""),
     ("chart", "Add Chart…", ""),
+    ("scenarios", "Scenarios…", ""),
     ("sheet-rename", "Rename Sheet", ""),
     ("sheet-duplicate", "Duplicate Sheet", ""),
     ("sheet-left", "Move Sheet Left", ""),

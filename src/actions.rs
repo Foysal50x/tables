@@ -221,6 +221,7 @@ impl App {
             || self.filtering.open
             || self.checking.open
             || self.charting.open
+            || self.comparing.open
     }
 
     /// Whether a command does something while an earlier version is on screen.
@@ -399,6 +400,7 @@ impl App {
             "why" => self.open_why(),
             "summarize" => self.open_summarize(),
             "chart" => self.open_chart(),
+            "scenarios" => self.open_scenarios(),
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
@@ -1179,6 +1181,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("why", "Why Did This Change?…"))
         .item(PopupItem::new("summarize", "Summarize…"))
         .item(PopupItem::new("chart", "Add Chart…"))
+        .item(PopupItem::new("scenarios", "Scenarios…"))
         .separator();
     let m = m
         .item(PopupItem::new("import", "Import…"))

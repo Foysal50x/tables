@@ -26,6 +26,17 @@ A table where any sheet has highlight rules is saved as version 3, which is vers
 - `row` fills the whole row. Where rules overlap, the first one wins, and any rule wins over a cell's own `fill`.
 - Versions from before there were rules refuse a table that has them and leave its file alone.
 
+## Scenarios
+
+A table where any sheet has scenarios is saved as version 9, with `scenarios` in the sheets that have them. It goes back to its older form when the last one is removed.
+
+`scenarios: {cells: [[1, 0]], results: [[1, 5]], sets: [{name: "High rate", values: ["9%"]}]}`
+
+- `cells` are the cells that the scenarios change and `results` the ones they compare, each its column and row, counted from 0. There are at most 12 of each, and at least one of `cells`.
+- `values` has one for each of `cells`, as typed in a cell. None is a formula. A sheet has at most 8 scenarios.
+- They follow their cells when rows or columns are inserted or deleted. A deleted cell takes its values with it.
+- Versions from before there were scenarios refuse a table that has them and leave its file alone.
+
 ## Formulas
 
 A formula is kept as it was typed, with other sheets by name: `=SUM(Income!B2:B9)`, `='Project Costs'!C5`. The app rewrites the name in every formula when the sheet is renamed. This is not a new form: a table with one sheet can hold such a formula and is still saved the old way. v0.2.0 shows #ERROR! in that cell and keeps its text.

@@ -1,6 +1,6 @@
 # Tables — Product & Engineering Roadmap
 
-**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is done too, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, templates, XLSX import and export, small charts and merged cells are done. That is all of Phase 3. Phase 6 has started: the table health check and “Why did this change?” are done, and need no AI.  
+**Status:** Phases 0 to 2 are done: tables can have several sheets, and formulas read across them. Phase 3 is done too, one feature at a time: find and replace, regional formats, safe CSV import, version history, appending to a table, highlight rules, cleaning up without AI, pasting values or rows as columns, checkboxes, Summarize by, print and PDF, the two agent tools, workbook search, the command palette, filters, freezing rows and columns, validation, templates, XLSX import and export, small charts and merged cells are done. That is all of Phase 3. Phase 6 has started: the table health check, “Why did this change?” and scenarios are done, and need no AI.  
 **Baseline:** Upstream v0.2.0, commit [48d81e6](https://github.com/taylorotwell/tables/commit/48d81e6c27143803a7b525fbbc9ddf62899baf59), reviewed December 28, 2026.
 
 ## Vision
@@ -215,7 +215,7 @@ These go beyond a conventional small spreadsheet. The first four are determinist
 |---|---|---|---|
 | Table health check (done) | Mistakes hide in tables people trust | On request, lists numbers stored as text, a formula that differs from its neighbours, totals that miss the last row, and mixed date styles. Each finding jumps to the cell and offers a fix | M4 |
 | Why did this change? (done) | "This total was different last week" takes an hour to answer | Compares two versions, follows the formula to its inputs, and shows which cells moved the total and by how much | Version history, M4 |
-| Scenarios | Comparing loan rates or budgets means duplicating tables | Name a few input cells and save sets of values. Results appear side by side; the original cells do not change until one is applied | M4 |
+| Scenarios (done) | Comparing loan rates or budgets means duplicating tables | Name a few input cells and save sets of values. Results appear side by side; the original cells do not change until one is applied | M4 |
 | Agent review | An agent's many small edits are hard to check one undo at a time | Groups an agent's session into one change list, with before and after values; keep or revert all or part. Optional per workbook | M3, M6 |
 | Image to table | Receipts, printed price lists and screenshots are retyped by hand | Text recognition on the Mac, never uploaded. Uncertain cells are marked for checking before anything is inserted | A spike: this crate forbids unsafe code, so macOS text recognition needs a safe wrapper or a helper |
 | Reminders from dates | Renewals and due dates sit unseen in a table | Turn a date column into macOS notifications or an exported calendar file. Off unless asked for | M5 |
@@ -233,7 +233,7 @@ These go beyond a conventional small spreadsheet. The first four are determinist
 - [x] **M5b — Productivity:** Workbook search, command palette and filters; then freeze panes, validation, templates, XLSX and small charts, individually. Merged cells last.
 - [ ] **M6 — AI foundation:** Typed operation plans, local validation/dry-run/diff/atomic apply; fake providers, permission boundaries, revision/idempotency tests.
 - [ ] **M7 — Assistant:** Optional formula help, repair and cleanup; evaluate workbook creation and insights after feedback.
-- [ ] **M8 — Forward-looking tools:** Health check first (done), then change explanations (done), scenarios and agent review; image to table only after its spike.
+- [ ] **M8 — Forward-looking tools:** Health check first (done), then change explanations (done), scenarios (done) and agent review; image to table only after its spike.
 
 ### Quality gates
 

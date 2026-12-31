@@ -18,6 +18,7 @@ Tables is a minimal, native spreadsheet app for macOS. It's like Apple Notes for
 - Clean Up: trim extra spaces, remove repeated rows and split a column, each with a count and a preview.
 - Check for Mistakes: lists numbers and dates kept as text, formulas unlike the ones around them and totals that miss the last rows, on every sheet. Each shows its fix first.
 - Why Did This Change?: compares a number with an earlier version and lists the changes that moved it, and by how much. They add up to the difference.
+- Scenarios: tries sets of values for a few cells and shows what each makes of the results, side by side. The table changes only when one is used.
 - Summarize: totals, averages or counts by category, on a sheet of ordinary formulas that follow the rows.
 - Checkboxes: click one, or press Space to check all that are selected.
 - Print, or export a PDF on the Mac: one page wide where that can be read, with the heading row on every page.

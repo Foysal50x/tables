@@ -68,7 +68,7 @@ fn cells_text(range: Rect) -> String {
     range.to_string()
 }
 
-fn typed_cells(typed: &str) -> Option<Rect> {
+pub fn typed_cells(typed: &str) -> Option<Rect> {
     let input = format!("={}", typed.trim());
     match &parse::references(&input)[..] {
         [(cells, span)] if cells.sheet.is_none() && *span == (1..input.len()) => Some(cells.rect()),

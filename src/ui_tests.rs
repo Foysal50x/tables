@@ -1008,7 +1008,7 @@ const WRITTEN_BY_0_2_0: [&str; 6] = [
 ];
 
 /// Files that aren't tables this version can read.
-const UNREADABLE: [&str; 19] = [
+const UNREADABLE: [&str; 21] = [
     include_str!("../fixtures/unreadable/cut-short.table"),
     include_str!("../fixtures/unreadable/empty-file.table"),
     include_str!("../fixtures/unreadable/newer.table"),
@@ -1028,6 +1028,8 @@ const UNREADABLE: [&str; 19] = [
     include_str!("../fixtures/unreadable/huge-chart.table"),
     include_str!("../fixtures/unreadable/merges-in-version-7.table"),
     include_str!("../fixtures/unreadable/merges-over-each-other.table"),
+    include_str!("../fixtures/unreadable/scenarios-in-version-8.table"),
+    include_str!("../fixtures/unreadable/scenario-missing-a-value.table"),
 ];
 
 /// A table with several sheets, as written since there can be.
@@ -4285,5 +4287,131 @@ mod why {
         w.run("why");
         assert!(w.rt.find("why-version").is_none());
         assert!(w.rt.state.asked.as_ref().unwrap().told.is_err());
+    }
+}
+
+mod scenarios {
+    use super::*;
+
+    /// A loan with its rate selected.
+    fn loan() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Amount\t$1000\nRate\t5%\nInterest\t=B1*B2\nTotal\t=B1+B3");
+        w.click_cell("B2");
+        w
+    }
+
+    fn typed(w: &mut Window, key: &str, value: &str) {
+        w.click(key);
+        w.cmd('a');
+        w.press(Key::Backspace, Mods::NONE);
+        w.keys(value);
+    }
+
+    fn shown(w: &Window, k: usize) -> Vec<String> {
+        w.rt.state.comparing.sets[k].shown.clone()
+    }
+
+    #[test]
+    fn scenarios_are_compared_and_change_nothing_until_one_is_used() {
+        let mut w = loan();
+        w.run("scenarios");
+        // What the rate changes is suggested.
+        assert_eq!(shown(&w, 0), ["$50.00", "$1,050.00"]);
+        typed(&mut w, "scenario-results", "B4");
+        typed(&mut w, "scenario-0-0", "8");
+        assert_eq!(shown(&w, 0), ["$1,080.00"]);
+        w.click("scenario-add");
+        typed(&mut w, "scenario-1-0", "2%");
+        typed(&mut w, "scenario-results", "B3, B4");
+        assert_eq!(shown(&w, 0), ["$80.00", "$1,080.00"]);
+        assert_eq!(shown(&w, 1), ["$20.00", "$1,020.00"]);
+        w.click("scenario-save");
+        assert!(!w.rt.state.comparing.open);
+        assert_eq!(
+            (w.shown("B2"), w.shown("B4")),
+            ("5%".into(), "$1,050.00".into())
+        );
+
+        w.run("scenarios");
+        w.click("scenario-use-0");
+        assert_eq!(
+            (w.shown("B2"), w.shown("B4")),
+            ("8%".into(), "$1,080.00".into())
+        );
+        w.run("undo");
+        assert_eq!(w.shown("B2"), "5%");
+        assert_eq!(w.rt.state.sheet().scenarios().sets.len(), 2);
+
+        // Without any left, the table is saved as before.
+        w.run("scenarios");
+        w.click("scenario-remove-1");
+        w.click("scenario-remove-0");
+        w.click("scenario-save");
+        assert!(w.rt.state.doc().is_plain());
+    }
+
+    #[test]
+    fn scenarios_say_what_they_cannot_take() {
+        let mut w = loan();
+        w.run("scenarios");
+        let revision = w.rt.state.doc().revision;
+        for (key, value, fine) in [
+            ("scenario-cells", "B3", "B2"),
+            ("scenario-cells", "A1:Z99", "B2"),
+            ("scenario-cells", "", "B2"),
+            ("scenario-results", "nothing", "B4"),
+            ("scenario-0-0", "=B1", "5%"),
+        ] {
+            typed(&mut w, key, value);
+            w.click("scenario-save");
+            assert!(w.rt.find("scenario-trouble").is_some(), "{key} {value}");
+            typed(&mut w, key, fine);
+            assert!(w.rt.find("scenario-trouble").is_none(), "{key} {fine}");
+        }
+        assert_eq!(w.rt.state.doc().revision, revision);
+        // Another change to the table may have moved the cells.
+        w.rt.update(|app, tx| app.change_at(0, 0, tx, |s| s.enter(pos("B1"), "$2000")));
+        w.click("scenario-use-0");
+        assert!(w.rt.find("scenario-trouble").is_some());
+        assert!(w.rt.state.sheet().scenarios().is_none());
+    }
+
+    #[test]
+    fn scenarios_close_when_their_sheet_is_removed_elsewhere() {
+        let mut w = loan();
+        w.run("scenarios");
+        let id = w.rt.state.doc().sheet().id;
+        w.rt.update(|app, tx| {
+            app.edit_at(0, id, tx, |doc| {
+                doc.sheets[0] = store::NamedSheet::new(77, "Other".into(), Default::default());
+            });
+        });
+        w.frames(2);
+        assert!(!w.rt.state.comparing.open);
+    }
+
+    #[test]
+    fn scenarios_are_saved_in_a_form_of_their_own() {
+        let written = include_str!("../fixtures/v9/loan.table");
+        let doc = Doc::of("id".into(), store::Saved::parse(written).unwrap());
+        assert_eq!(store::Saved::of(&doc).json(), written);
+        let (_, notes) = crate::workbook::written(&doc);
+        assert_eq!(notes.lines(), ["Scenarios (1)"]);
+    }
+
+    #[test]
+    fn dates_in_scenarios_mean_the_same_everywhere() {
+        let mut w = Window::blank();
+        w.rt.state.dates = crate::engine::date::Order::Day;
+        w.rt.paste("Start\t2026-04-05\nEnd\t=B1+30");
+        w.click_cell("B1");
+        w.run("scenarios");
+        typed(&mut w, "scenario-0-0", "7/4/2026");
+        w.click("scenario-save");
+        assert_eq!(
+            w.rt.state.sheet().scenarios().sets[0].values,
+            ["2026-04-07"]
+        );
     }
 }

@@ -26,6 +26,7 @@ use crate::health::Checkup;
 use crate::highlight::Highlighting;
 use crate::import::Import;
 use crate::samples;
+use crate::scenario::Comparing;
 use crate::search::Search;
 use crate::store::{self, Deleted, Doc, NamedSheet, Selection, SheetId};
 use crate::summarize::Summarizing;
@@ -120,6 +121,7 @@ pub struct App {
     pub filtering: Filtering,
     pub checking: Checking,
     pub charting: Charting,
+    pub comparing: Comparing,
     /// What the charts of the sheet on screen draw.
     pub charts: Vec<Data>,
     /// A file to import, or why it can't be.
@@ -239,6 +241,7 @@ impl App {
             filtering: Filtering::default(),
             checking: Checking::default(),
             charting: Charting::default(),
+            comparing: Comparing::default(),
             charts: Vec::new(),
             hidden: Hidden::default(),
             entered: None,
@@ -350,6 +353,7 @@ impl App {
         self.filtering.open = false;
         self.checking.open = false;
         self.charting = Charting::default();
+        self.comparing = Comparing::default();
         self.entered = None;
         self.hold = None;
         self.tab_from = None;
