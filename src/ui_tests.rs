@@ -4605,3 +4605,35 @@ mod review {
         assert_eq!((doc.title.as_str(), doc.review.is_some()), ("Mine", false));
     }
 }
+
+mod reminding {
+    use super::*;
+
+    #[test]
+    fn a_calendar_file_holds_the_dates_in_view() {
+        let mut w = Window::blank();
+        w.rt.paste("What\tFrom\tEnds\nPhone\t2090-01-02\t2091-02-03\nGym\t2001-01-02\tnever");
+        w.frames(2);
+        w.run("header");
+        w.click_cell("C2");
+        w.run("reminders");
+        assert!(w.rt.find("remind-sample-0").is_some());
+        importing::choose(&mut w, "remind-date", "1");
+        importing::choose(&mut w, "remind-alert", "2");
+        // The table changes while the dialog is open. What was shown isn't saved.
+        w.rt.update(|app, tx| app.change(tx, |s| s.enter(pos("B2"), "2090-01-09")));
+        w.click("remind-go");
+        assert!(w.rt.state.reminding.is_some());
+        w.click("remind-go");
+        assert!(w.rt.state.reminding.is_none());
+        let path = std::env::temp_dir().join(format!("tables-remind-{}.ics", std::process::id()));
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.frames(2);
+        let file = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(file.matches("BEGIN:VEVENT").count(), 1);
+        for part in ["SUMMARY:Phone: From", "DATE:20900109", "TRIGGER:-P6DT15H"] {
+            assert!(file.contains(part), "{file}");
+        }
+    }
+}

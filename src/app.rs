@@ -25,6 +25,7 @@ use crate::grid::{self, Band};
 use crate::health::Checkup;
 use crate::highlight::Highlighting;
 use crate::import::Import;
+use crate::reminders::Reminding;
 use crate::review::{Review, Reviewing};
 use crate::samples;
 use crate::scenario::Comparing;
@@ -145,6 +146,8 @@ pub struct App {
     pub by_agent: bool,
     /// A summary being set up.
     pub summarizing: Option<Summarizing>,
+    /// A calendar file of dates being set up.
+    pub reminding: Option<Reminding>,
     /// What the rules of the sheet on screen fill.
     pub marks: Marks,
     /// The cells of the sheet on screen that hold what they may not.
@@ -262,6 +265,7 @@ impl App {
             agent_changes: 0,
             by_agent: false,
             summarizing: None,
+            reminding: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
             broken: HashSet::new(),
@@ -361,6 +365,7 @@ impl App {
         self.asked = None;
         self.reviewing = None;
         self.summarizing = None;
+        self.reminding = None;
         self.filtering.open = false;
         self.checking.open = false;
         self.charting = Charting::default();
