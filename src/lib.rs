@@ -26,8 +26,10 @@ mod plot;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod print;
 mod region;
+mod reminders;
 mod review;
 mod samples;
+mod save;
 mod scenario;
 mod search;
 mod sheets;
@@ -171,6 +173,7 @@ fn menus() -> Vec<MenuItem<App>> {
         #[cfg(unix)]
         item!("Table", "review"),
         item!("Table", "summarize"),
+        item!("Table", "reminders"),
         item!("Table", "chart"),
         item!("Table", "scenarios"),
         MenuItem::separator().menu("Table"),

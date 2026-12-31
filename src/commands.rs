@@ -95,6 +95,7 @@ const ALL: &[Named] = &[
     #[cfg(unix)]
     ("review", "Review Agent Changes…", ""),
     ("summarize", "Summarize…", ""),
+    ("reminders", "Reminders from Dates…", ""),
     ("chart", "Add Chart…", ""),
     ("scenarios", "Scenarios…", ""),
     ("sheet-rename", "Rename Sheet", ""),

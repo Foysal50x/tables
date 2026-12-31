@@ -32,7 +32,7 @@ use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
 use crate::why;
 use crate::workbook;
-use crate::{review, scenario};
+use crate::{reminders, review, scenario};
 
 pub const BAR_H: f32 = 52.0;
 const SIDEBAR_W: f32 = 248.0;
@@ -111,6 +111,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     why::dialog(app, &t, &kit, &mut layer);
     review::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
+    reminders::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
     filter::dialog(app, &t, &kit, &mut layer);
     check::dialog(app, &t, &kit, &mut layer);

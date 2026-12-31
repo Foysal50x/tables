@@ -7,6 +7,7 @@ use crate::app::{App, now_ms, now_serial};
 use crate::engine::xlsx::{self, Colors, Notes};
 use crate::engine::{Calc, Tint};
 use crate::import::counted;
+use crate::save::{self, File};
 use crate::store::{Doc, NamedSheet, SHEET_LIMIT};
 use crate::theme::{self, Theme, font};
 use crate::ui;
@@ -68,7 +69,13 @@ impl App {
     pub fn export_excel(&mut self, tx: &mut Tx) {
         let (bytes, notes) = written(self.doc());
         let name = format!("{}.xlsx", self.table_file_name());
-        out::save(name, bytes, notes, tx);
+        let file = File {
+            title: "Export Excel",
+            name,
+            kind: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            bytes,
+        };
+        save::save(file, move || tell_left_out(&notes), tx);
     }
 }
 
@@ -84,67 +91,6 @@ fn tell_left_out(notes: &Notes) {
     if !notes.is_empty() {
         let lines = notes.lines().join("\n");
         ui::tell("Not everything is in the Excel file.", &lines);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-mod out {
-    use super::*;
-
-    pub fn save(name: String, bytes: Vec<u8>, notes: Notes, tx: &mut Tx) {
-        let options = rune::FileDialogOptions {
-            title: "Export Excel".into(),
-            file_name: Some(name),
-            ..Default::default()
-        };
-        tx.save_file(options, move |_: &mut App, picked, _| {
-            let Ok(Some(path)) = picked else { return };
-            match std::fs::write(&path, bytes) {
-                Ok(()) => tell_left_out(&notes),
-                Err(e) => ui::tell("Couldn’t export.", &e.to_string()),
-            }
-        });
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-mod out {
-    use js_sys::wasm_bindgen::{JsCast, JsValue};
-    use js_sys::{Array, Function, Object, Reflect, Uint8Array};
-
-    use super::*;
-
-    const KIND: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-    fn call(on: &JsValue, name: &str, args: &[&JsValue]) -> Result<JsValue, JsValue> {
-        let f: Function = Reflect::get(on, &name.into())?.dyn_into()?;
-        f.apply(on, &args.iter().copied().collect::<Array>())
-    }
-
-    /// Has the browser download it.
-    fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
-        let global = js_sys::global();
-        let get = |name: &str| Reflect::get(&global, &name.into());
-        let options = Object::new();
-        Reflect::set(&options, &"type".into(), &KIND.into())?;
-        let parts = Array::of1(&Uint8Array::from(bytes));
-        let blob: Function = get("Blob")?.dyn_into()?;
-        let blob = Reflect::construct(&blob, &Array::of2(&parts, &options))?;
-        let urls = get("URL")?;
-        let url = call(&urls, "createObjectURL", &[&blob])?;
-        let link = call(&get("document")?, "createElement", &[&"a".into()])?;
-        Reflect::set(&link, &"href".into(), &url)?;
-        Reflect::set(&link, &"download".into(), &name.into())?;
-        call(&link, "click", &[])?;
-        call(&urls, "revokeObjectURL", &[&url])?;
-        Ok(())
-    }
-
-    pub fn save(name: String, bytes: Vec<u8>, notes: Notes, _: &mut Tx) {
-        match download(&name, &bytes) {
-            Ok(()) => tell_left_out(&notes),
-            Err(_) => ui::tell("Couldn’t export.", "The browser didn’t save the file."),
-        }
     }
 }
 

@@ -218,6 +218,7 @@ impl App {
             || self.asked.is_some()
             || self.reviewing.is_some()
             || self.summarizing.is_some()
+            || self.reminding.is_some()
             || self.commands.open
             || self.filtering.open
             || self.checking.open
@@ -402,6 +403,7 @@ impl App {
             #[cfg(unix)]
             "review" => self.open_review(),
             "summarize" => self.open_summarize(),
+            "reminders" => self.open_reminders(),
             "chart" => self.open_chart(),
             "scenarios" => self.open_scenarios(),
             "duplicate" => {
@@ -1185,6 +1187,7 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("health", "Check for Mistakes…"))
         .item(PopupItem::new("why", "Why Did This Change?…"))
         .item(PopupItem::new("summarize", "Summarize…"))
+        .item(PopupItem::new("reminders", "Reminders from Dates…"))
         .item(PopupItem::new("chart", "Add Chart…"))
         .item(PopupItem::new("scenarios", "Scenarios…"));
     #[cfg(unix)]

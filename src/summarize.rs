@@ -82,7 +82,7 @@ impl App {
         self.new_sheet(&name, made.sheet, tx);
     }
 
-    fn column_title(&self, c: u32) -> String {
+    pub fn column_title(&self, c: u32) -> String {
         match self.column_name(c) {
             name if name == col_name(c) => format!("Column {name}"),
             name => name,
