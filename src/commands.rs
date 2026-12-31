@@ -92,6 +92,8 @@ const ALL: &[Named] = &[
     ("clean", "Clean Up…", ""),
     ("health", "Check for Mistakes…", ""),
     ("why", "Why Did This Change?…", ""),
+    #[cfg(unix)]
+    ("review", "Review Agent Changes…", ""),
     ("summarize", "Summarize…", ""),
     ("chart", "Add Chart…", ""),
     ("scenarios", "Scenarios…", ""),

@@ -457,8 +457,15 @@ struct MoveSheet {
     position: usize,
 }
 
-/// Runs one tool.
+/// Runs one tool. What it changes can be reviewed.
 pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
+    app.by_agent = true;
+    let reply = run(app, tool, args, tx);
+    app.by_agent = false;
+    reply
+}
+
+fn run(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
     match tool {
         "list_tables" => Ok(list(app)),
         "read_table" => read(app, from(args)?),
@@ -854,6 +861,7 @@ fn create(app: &mut App, a: Create, tx: &mut Tx) -> Reply {
     sheet.header = a.header;
     enter(&mut sheet, start, &a.rows, &[store::FIRST_NAME]);
     app.add_doc(a.title.trim(), vec![NamedSheet::first(sheet)]);
+    app.docs[0].is_agents = true;
     app.touched_at(0, tx);
     let id = app.docs[0].id.clone();
     report(app, &id, store::FIRST, wrote)
@@ -1035,9 +1043,8 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
     }
     let values = with_results(app, i, k, |_, calc| calc.on(k).values().clone());
     let (id, on) = ids(app, i, k);
-    let name = app.docs[i].sheets[k].name.clone();
-    app.change_at(i, k, tx, |s| {
-        s.sort(&name, region, col, a.descending, &values)
+    app.edit_at(i, on, tx, |doc| {
+        doc.sort(k, region, col, a.descending, &values);
     });
     let mut out = report(app, &id, on, None)?;
     out["sorted"] = json!(region.to_string());

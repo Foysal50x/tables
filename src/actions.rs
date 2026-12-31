@@ -216,6 +216,7 @@ impl App {
             || self.cleaning.is_some()
             || self.checkup.is_some()
             || self.asked.is_some()
+            || self.reviewing.is_some()
             || self.summarizing.is_some()
             || self.commands.open
             || self.filtering.open
@@ -398,6 +399,8 @@ impl App {
             "clean" => self.open_clean(),
             "health" => self.open_health(),
             "why" => self.open_why(),
+            #[cfg(unix)]
+            "review" => self.open_review(),
             "summarize" => self.open_summarize(),
             "chart" => self.open_chart(),
             "scenarios" => self.open_scenarios(),
@@ -579,8 +582,10 @@ impl App {
                 return;
             }
             let values = self.calc().values().clone();
-            let name = self.doc().sheet().name.clone();
-            self.change(tx, |s| s.sort(&name, region, col, descending, &values));
+            let on = self.doc().sheet().id;
+            self.edit_at(self.open, on, tx, |doc| {
+                doc.sort(doc.active(), region, col, descending, &values);
+            });
         }
     }
 
@@ -1181,8 +1186,10 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("why", "Why Did This Change?…"))
         .item(PopupItem::new("summarize", "Summarize…"))
         .item(PopupItem::new("chart", "Add Chart…"))
-        .item(PopupItem::new("scenarios", "Scenarios…"))
-        .separator();
+        .item(PopupItem::new("scenarios", "Scenarios…"));
+    #[cfg(unix)]
+    let m = m.item(PopupItem::new("review", "Review Agent Changes…"));
+    let m = m.separator();
     let m = m
         .item(PopupItem::new("import", "Import…"))
         .item(PopupItem::new("import-sheet", "Import CSV as Sheet…"))

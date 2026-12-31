@@ -25,6 +25,7 @@ use crate::grid::{self, Band};
 use crate::health::Checkup;
 use crate::highlight::Highlighting;
 use crate::import::Import;
+use crate::review::{Review, Reviewing};
 use crate::samples;
 use crate::scenario::Comparing;
 use crate::search::Search;
@@ -136,6 +137,12 @@ pub struct App {
     pub checkup: Option<Checkup>,
     /// Why a number changed, being told.
     pub asked: Option<Asked>,
+    /// The changes agents made in the open table, being looked at.
+    pub reviewing: Option<Reviewing>,
+    /// How many of those there are.
+    pub agent_changes: usize,
+    /// The change being made is an agent's.
+    pub by_agent: bool,
     /// A summary being set up.
     pub summarizing: Option<Summarizing>,
     /// What the rules of the sheet on screen fill.
@@ -251,6 +258,9 @@ impl App {
             cleaning: None,
             checkup: None,
             asked: None,
+            reviewing: None,
+            agent_changes: 0,
+            by_agent: false,
             summarizing: None,
             rule_text: TextEdit::new(""),
             marks: Marks::default(),
@@ -349,6 +359,7 @@ impl App {
         self.cleaning = None;
         self.checkup = None;
         self.asked = None;
+        self.reviewing = None;
         self.summarizing = None;
         self.filtering.open = false;
         self.checking.open = false;
@@ -425,6 +436,7 @@ impl App {
         self.marks = Marks::new(&doc.sheet().grid, self.book.on(doc.active()), now);
         self.broken = doc.sheet().grid.broken(self.book.on(doc.active()));
         self.refilter();
+        self.count_agent_changes();
     }
 
     /// A cell's style as drawn, with the fill a rule gives it.
@@ -461,14 +473,25 @@ impl App {
         if is_open {
             self.keep_scroll();
         }
+        // Without review, what an agent does counts as a person's.
+        let is_reviewed = self.by_agent && self.is_reviewed(&self.docs[i].id);
         let doc = &mut self.docs[i];
+        let begins = is_reviewed && doc.review.is_none() && !doc.is_agents;
         let shown = doc.sheet().id;
         let step = doc.step(on);
+        if begins {
+            doc.review = Some(Review::new(step.clone()));
+        } else if let Some(review) = &mut doc.review {
+            review.begin(is_reviewed);
+        }
         f(doc);
         doc.activate(shown);
         if doc.is_same(&step) {
+            doc.review = step.review;
             return;
         }
+        doc.is_agents &= self.by_agent;
+        doc.follow(is_reviewed);
         let renamed = !doc.is_titled(&step);
         for sheet in &mut doc.sheets {
             sheet.select(sheet.sel);
@@ -567,9 +590,12 @@ impl App {
 
     /// Leaves whatever is being edited, keeping it.
     pub fn settle(&mut self, tx: &mut Tx) {
+        // What a person typed is theirs, also when an agent opens another table.
+        let by_agent = std::mem::take(&mut self.by_agent);
         self.commit(tx);
         self.name_sheet(tx);
         self.rename(tx);
+        self.by_agent = by_agent;
         self.keep_scroll();
         self.save();
     }
