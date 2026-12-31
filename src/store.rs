@@ -18,6 +18,7 @@ use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
 use crate::engine::merge::{self, Merge};
 use crate::engine::refs::Gone;
+use crate::engine::scenario::Scenarios;
 use crate::engine::sheet::Frozen;
 use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +49,7 @@ fn is_plain(s: &SavedSheet) -> bool {
         && s.checks.is_empty()
         && s.charts.is_empty()
         && s.merges.is_empty()
+        && s.scenarios.is_none()
 }
 
 /// One sheet of a workbook, and how it's being looked at.
@@ -218,10 +220,16 @@ impl Doc {
             || self.has_frozen()
             || self.has_checks()
             || self.has_charts()
-            || self.has_merges())
+            || self.has_merges()
+            || self.has_scenarios())
     }
 
-    /// Whether any sheet has merged cells, which takes the newest form.
+    /// Whether any sheet has scenarios, which takes the newest form.
+    pub fn has_scenarios(&self) -> bool {
+        self.sheets.iter().any(|s| !s.grid.scenarios().is_none())
+    }
+
+    /// Whether any sheet has merged cells, which takes a newer form.
     pub fn has_merges(&self) -> bool {
         self.sheets.iter().any(|s| !s.grid.merges().is_empty())
     }
@@ -437,6 +445,8 @@ struct SavedSheet {
     charts: Vec<Chart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     merges: Vec<Merge>,
+    #[serde(default, skip_serializing_if = "Scenarios::is_none")]
+    scenarios: Scenarios,
 }
 
 /// The form with a single sheet. A field it doesn't know means a newer version wrote it, and
@@ -473,6 +483,8 @@ const WITH_CHECKS: u32 = 6;
 const WITH_CHARTS: u32 = 7;
 /// The same with merged cells.
 const WITH_MERGES: u32 = 8;
+/// The same with scenarios.
+const WITH_SCENARIOS: u32 = 9;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -513,6 +525,7 @@ impl Saved {
             checks: s.grid.checks().to_vec(),
             charts: s.grid.charts().to_vec(),
             merges: s.grid.merges().to_vec(),
+            scenarios: s.grid.scenarios().clone(),
         };
         Self {
             title: doc.title.clone(),
@@ -538,19 +551,21 @@ impl Saved {
                     checks: Vec::new(),
                     charts: Vec::new(),
                     merges: Vec::new(),
+                    scenarios: Scenarios::default(),
                 }],
             });
         }
         let s: Several = serde_json::from_str(json).ok()?;
         let ids: BTreeSet<SheetId> = s.sheets.iter().map(|s| s.id).collect();
         let names: BTreeSet<String> = s.sheets.iter().map(|s| s.name.to_lowercase()).collect();
-        let sound = (VERSION..=WITH_MERGES).contains(&s.version)
+        let sound = (VERSION..=WITH_SCENARIOS).contains(&s.version)
             && (s.version >= WITH_RULES || s.sheets.iter().all(|s| s.rules.is_empty()))
             && (s.version >= WITH_FILTERS || s.sheets.iter().all(|s| s.filters.is_empty()))
             && (s.version >= WITH_FROZEN || s.sheets.iter().all(|s| s.frozen.is_none()))
             && (s.version >= WITH_CHECKS || s.sheets.iter().all(|s| s.checks.is_empty()))
             && (s.version >= WITH_CHARTS || s.sheets.iter().all(|s| s.charts.is_empty()))
             && (s.version >= WITH_MERGES || s.sheets.iter().all(|s| s.merges.is_empty()))
+            && (s.version >= WITH_SCENARIOS || s.sheets.iter().all(|s| s.scenarios.is_none()))
             && (s.sheets.iter()).all(|s| are_sound(&s.filters) && s.frozen.is_sound())
             && (s.sheets.iter())
                 .all(|s| s.rules.len() <= RULE_LIMIT && s.rules.iter().all(Rule::is_sound))
@@ -559,6 +574,8 @@ impl Saved {
             && (s.sheets.iter())
                 .all(|s| s.charts.len() <= CHART_LIMIT && s.charts.iter().all(Chart::is_sound))
             && s.sheets.iter().all(|s| merge::are_sound(&s.merges))
+            && (s.sheets.iter())
+                .all(|s| s.scenarios == Scenarios::default() || s.scenarios.is_sound())
             && !s.sheets.is_empty()
             && ids.len() == s.sheets.len()
             && names.len() == s.sheets.len()
@@ -578,7 +595,9 @@ impl Saved {
     /// Versions from before there were rules, filters, frozen rows or checks refuse the form that has
     /// them, rather than drop them.
     fn version(&self) -> u32 {
-        if self.sheets.iter().any(|s| !s.merges.is_empty()) {
+        if self.sheets.iter().any(|s| !s.scenarios.is_none()) {
+            WITH_SCENARIOS
+        } else if self.sheets.iter().any(|s| !s.merges.is_empty()) {
             WITH_MERGES
         } else if self.sheets.iter().any(|s| !s.charts.is_empty()) {
             WITH_CHARTS
@@ -664,6 +683,7 @@ impl Saved {
                     );
                 }
                 grid.set_merges(s.merges);
+                grid.set_scenarios(s.scenarios);
                 NamedSheet::new(s.id, s.name, grid)
             })
             .collect()

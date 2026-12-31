@@ -182,6 +182,11 @@ impl App {
         self.doc().has_merges() || self.may_need_newer("told.merges", "tables with merged cells")
     }
 
+    /// The same for the form that has scenarios.
+    pub fn may_have_scenarios(&mut self) -> bool {
+        self.doc().has_scenarios() || self.may_need_newer("told.scenarios", "tables with scenarios")
+    }
+
     /// The same for all that another table has.
     pub fn may_hold(&mut self, doc: &Doc) -> bool {
         (!doc.has_sheets() || self.may_have_sheets())
@@ -191,6 +196,7 @@ impl App {
             && (!doc.has_checks() || self.may_have_checks())
             && (!doc.has_charts() || self.may_have_charts())
             && (!doc.has_merges() || self.may_have_merges())
+            && (!doc.has_scenarios() || self.may_have_scenarios())
     }
 
     /// `told` is set once the person has agreed to a folder holding such tables.

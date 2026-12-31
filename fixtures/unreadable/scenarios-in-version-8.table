@@ -1,0 +1,1 @@
+{"version":8,"title":"Loan","modified":1798000000000,"sheets":[{"id":1,"name":"Sheet 1","header":false,"widths":[],"cells":[[0,0,"Rate",{}],[0,1,"Interest",{}],[1,0,"5%",{"format":"Percent"}],[1,1,"=B1*1000",{}]],"scenarios":{"cells":[[1,0]],"results":[[1,1]],"sets":[{"name":"High","values":["9%"]}]}}]}

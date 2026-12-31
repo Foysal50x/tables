@@ -18,6 +18,7 @@ use super::highlight::{RULE_LIMIT, Rule, Rules};
 use super::merge::{MERGE_LIMIT, Merge, Merges};
 use super::parse::{self, Expr};
 use super::refs::{Gone, Link, MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
+use super::scenario::Scenarios;
 use super::tailwind::{HUES, STEPS};
 use super::value::{self, ErrorKind, Format, Money, Value};
 
@@ -260,6 +261,7 @@ pub struct Sheet {
     checks: Checks,
     charts: Charts,
     merges: Merges,
+    scenarios: Rc<Scenarios>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     /// Beside what `header` keeps in view. These are sorted like any others.
@@ -279,6 +281,7 @@ impl PartialEq for Sheet {
             && (Rc::ptr_eq(&self.checks, &other.checks) || self.checks == other.checks)
             && (Rc::ptr_eq(&self.charts, &other.charts) || self.charts == other.charts)
             && (Rc::ptr_eq(&self.merges, &other.merges) || self.merges == other.merges)
+            && (Rc::ptr_eq(&self.scenarios, &other.scenarios) || self.scenarios == other.scenarios)
             && (Rc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells)
     }
 }
@@ -293,6 +296,7 @@ impl Default for Sheet {
             checks: Rc::default(),
             charts: Rc::default(),
             merges: Rc::default(),
+            scenarios: Rc::default(),
             header: false,
             frozen: Frozen::default(),
             cols: START_COLS,
@@ -376,6 +380,14 @@ impl Sheet {
         charts.truncate(CHART_LIMIT);
         self.charts = Rc::new(charts);
         self.grow();
+    }
+
+    pub fn scenarios(&self) -> &Scenarios {
+        &self.scenarios
+    }
+
+    pub fn set_scenarios(&mut self, scenarios: Scenarios) {
+        self.scenarios = Rc::new(scenarios);
     }
 
     pub fn merges(&self) -> &[Merge] {
@@ -674,6 +686,9 @@ impl Sheet {
             let merges = self.merges.iter().filter_map(|m| m.spliced(edit));
             self.set_merges(merges.collect());
         }
+        if !self.scenarios.is_none() {
+            self.set_scenarios(self.scenarios.spliced(edit));
+        }
         let resize = |n: u32, min: u32, max: u32| {
             (i64::from(n) + edit.count).clamp(i64::from(min), i64::from(max)) as u32
         };
@@ -736,6 +751,9 @@ impl Sheet {
         if !self.merges.is_empty() {
             let merges = self.merges.iter().filter_map(|m| m.without(gone));
             self.set_merges(merges.collect());
+        }
+        if !self.scenarios.is_none() {
+            self.set_scenarios(self.scenarios.without(gone));
         }
         self.frozen.rows = gone.kept(self.frozen.rows);
         self.rows = self.rows.saturating_sub(gone.count()).max(START_ROWS);

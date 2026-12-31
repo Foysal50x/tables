@@ -17,6 +17,7 @@ pub mod merge;
 pub mod parse;
 pub mod paste;
 pub mod refs;
+pub mod scenario;
 pub mod sheet;
 pub mod summarize;
 pub mod tailwind;

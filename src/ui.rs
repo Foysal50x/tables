@@ -22,6 +22,7 @@ use crate::grid;
 use crate::health;
 use crate::highlight;
 use crate::import;
+use crate::scenario;
 use crate::search;
 use crate::sheets;
 use crate::store::{self, Doc};
@@ -112,6 +113,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     filter::dialog(app, &t, &kit, &mut layer);
     check::dialog(app, &t, &kit, &mut layer);
     chart::dialog(app, &t, &kit, &mut layer);
+    scenario::dialog(app, &t, &kit, &mut layer);
     root = root.children(layer);
     if let Some(req) = &app.menu {
         let mut layer = Vec::new();

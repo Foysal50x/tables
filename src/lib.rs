@@ -27,6 +27,7 @@ mod plot;
 mod print;
 mod region;
 mod samples;
+mod scenario;
 mod search;
 mod sheets;
 mod store;
@@ -168,6 +169,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "why"),
         item!("Table", "summarize"),
         item!("Table", "chart"),
+        item!("Table", "scenarios"),
         MenuItem::separator().menu("Table"),
         item!("Table", "sheet-rename"),
         item!("Table", "sheet-duplicate"),
