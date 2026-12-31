@@ -22,7 +22,6 @@ use crate::grid;
 use crate::health;
 use crate::highlight;
 use crate::import;
-use crate::scenario;
 use crate::search;
 use crate::sheets;
 use crate::store::{self, Doc};
@@ -33,6 +32,7 @@ use crate::theme::{PACE, Theme, font, icons, theme};
 use crate::versions;
 use crate::why;
 use crate::workbook;
+use crate::{review, scenario};
 
 pub const BAR_H: f32 = 52.0;
 const SIDEBAR_W: f32 = 248.0;
@@ -70,6 +70,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(formula_bar(app, &t, hair))
         .children(app.finder.open.then(|| find::bar(app, &t, hair)))
         .child(grid::view(app, &t, &kit, hair))
+        .children(review::bar(app, &t, hair))
         .child(sheets::strip(app, &t, hair));
     let mut root = row()
         .w_full()
@@ -108,6 +109,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     clean::dialog(app, &t, &kit, &mut layer);
     health::dialog(app, &t, &kit, &mut layer);
     why::dialog(app, &t, &kit, &mut layer);
+    review::dialog(app, &t, &kit, &mut layer);
     summarize::dialog(app, &t, &kit, &mut layer);
     commands::dialog(app, &t, &kit, &mut layer);
     filter::dialog(app, &t, &kit, &mut layer);

@@ -4415,3 +4415,193 @@ mod scenarios {
         );
     }
 }
+
+mod review {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A list a person made, which an agent then changed: two cells of Milk, and a new row.
+    fn changed() -> Window {
+        let mut w = Window::blank();
+        w.rt.paste("Item\tEach\tCount\nTea\t$1\t1\nMilk\t$2\t2\nEggs\t$3\t3");
+        w.frames(2);
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "B3", "rows": [["$5", 6]]}),
+        );
+        by_agent(&mut w, "append_rows", json!({"rows": [["Jam", "$4", 4]]}));
+        w
+    }
+
+    fn by_agent(w: &mut Window, tool: &str, mut args: serde_json::Value) {
+        args["table"] = json!(w.rt.state.doc().id);
+        w.agent(tool, args).unwrap();
+        w.frames(1);
+    }
+
+    fn cells(w: &Window) -> Vec<String> {
+        let sheet = w.rt.state.sheet();
+        let mut cells: Vec<_> = sheet.cells().iter().collect();
+        cells.sort_by_key(|(p, _)| (p.row, p.col));
+        cells
+            .iter()
+            .map(|(p, c)| format!("{p}={}", c.input))
+            .collect()
+    }
+
+    #[test]
+    fn changes_by_agents_are_kept_and_reverted_apart_from_a_persons() {
+        let mut w = changed();
+        assert_eq!(w.rt.state.agent_changes, 2);
+        w.click_cell("C2");
+        w.keys("9\n");
+        w.click_cell("B5");
+        w.keys("$8\n");
+        w.click("review-open");
+        w.click("review-revert-0");
+        assert_eq!((w.input("B3"), w.input("C3")), ("$2", "2"));
+        w.click("review-keep-0");
+        assert_eq!(w.rt.state.agent_changes, 0);
+        assert!(w.rt.find("review-bar").is_none());
+        w.click("review-done");
+        // The person's own edits stay, and one undo brings the agent's back, to review again.
+        assert_eq!((w.input("C2"), w.input("B5")), ("9", "$8"));
+        w.run("undo");
+        assert_eq!(w.input("B3"), "$5");
+        assert_eq!(w.rt.state.agent_changes, 2);
+    }
+
+    #[test]
+    fn changes_by_agents_follow_rows_that_move() {
+        let mut w = changed();
+        w.click_cell("A1");
+        w.run("row-above");
+        w.click_cell("A3");
+        w.click_cell("B3");
+        w.run("sort-down");
+        assert_eq!(w.rt.state.agent_changes, 2);
+        w.click("review-open");
+        w.click("review-revert-all");
+        let all = cells(&w).join(" ");
+        assert!(
+            all.contains("Milk") && !all.contains("Jam") && !all.contains("$5"),
+            "{all}"
+        );
+        let sheet = w.rt.state.sheet();
+        let milk = (0..9)
+            .find(|r| sheet.input(Pos::new(0, *r)) == "Milk")
+            .unwrap();
+        assert_eq!(sheet.input(Pos::new(1, milk)), "$2");
+    }
+
+    #[test]
+    fn deleted_rows_come_back_until_a_person_changed_the_table() {
+        for is_changed in [false, true] {
+            let mut w = changed();
+            by_agent(&mut w, "delete_rows_or_columns", json!({"at": "2"}));
+            by_agent(
+                &mut w,
+                "sort_rows",
+                json!({"column": "B", "descending": true}),
+            );
+            by_agent(
+                &mut w,
+                "update_table",
+                json!({"title": "Shop", "header": true}),
+            );
+            assert!(!cells(&w).join(" ").contains("Tea"));
+            if is_changed {
+                w.click_cell("E1");
+                w.keys("mine\n");
+            }
+            w.click("review-open");
+            assert!(w.rt.find("review-note-0").is_some());
+            w.click("review-revert-all");
+            let all = cells(&w).join(" ");
+            assert_eq!(
+                all.contains("A2=Tea B2=$1 C2=1 A3=Milk B3=$2"),
+                !is_changed,
+                "{all}"
+            );
+            assert_eq!(all.contains("mine"), is_changed);
+            assert!(!all.contains("Jam") && !all.contains("$5"), "{all}");
+            assert_eq!(w.rt.state.doc().title == "Shop", is_changed);
+            w.run("undo");
+            assert!(cells(&w).join(" ").contains("Jam"));
+        }
+    }
+
+    #[test]
+    fn a_list_that_changed_meanwhile_is_not_acted_on() {
+        let mut w = changed();
+        w.click("review-open");
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "A2", "rows": [["Coffee"]]}),
+        );
+        w.click("review-revert-0");
+        assert!(w.rt.find("review-anew").is_some());
+        assert_eq!((w.input("A2"), w.input("B3")), ("Coffee", "$5"));
+        w.click("review-keep-all");
+        // What was kept doesn't come up again.
+        w.run("undo");
+        assert_eq!((w.input("A2"), w.rt.state.agent_changes), ("Tea", 0));
+    }
+
+    #[test]
+    fn a_table_can_go_without_review() {
+        let mut w = changed();
+        w.click("review-open");
+        w.click("review-on");
+        w.click("review-done");
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "A4", "rows": [["Bread"]]}),
+        );
+        assert_eq!(w.rt.state.agent_changes, 2);
+        w.click("review-open");
+        w.click("review-keep-all");
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "A2", "rows": [["Coffee"]]}),
+        );
+        assert_eq!(w.rt.state.agent_changes, 0);
+        // Nor is one the agent made itself, until a person changes it.
+        let made = w
+            .agent("create_table", json!({"title": "New", "rows": [["a"]]}))
+            .unwrap();
+        w.agent("open_table", json!({"table": made["id"]})).unwrap();
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "A2", "rows": [["b"]]}),
+        );
+        assert_eq!(w.rt.state.agent_changes, 0);
+        w.click_cell("A3");
+        w.keys("c\n");
+        by_agent(
+            &mut w,
+            "write_cells",
+            json!({"start": "A4", "rows": [["d"]]}),
+        );
+        assert_eq!(w.rt.state.agent_changes, 1);
+    }
+
+    #[test]
+    fn what_is_typed_when_an_agent_opens_a_table_is_not_the_agents() {
+        let mut w = changed();
+        w.click("review-open");
+        w.click("review-keep-all");
+        let made = w.agent("create_table", json!({"title": "New"})).unwrap();
+        w.rt.state.title = rune::TextEdit::new("Mine");
+        let id = w.rt.state.doc().id.clone();
+        w.agent("open_table", json!({"table": made["id"]})).unwrap();
+        let doc = w.rt.state.docs.iter().find(|d| d.id == id).unwrap();
+        assert_eq!((doc.title.as_str(), doc.review.is_some()), ("Mine", false));
+    }
+}

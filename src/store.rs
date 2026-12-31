@@ -14,13 +14,15 @@ use serde::{Deserialize, Serialize};
 use crate::app::now_ms;
 use crate::engine::chart::{CHART_LIMIT, Chart};
 use crate::engine::check::{CHECK_LIMIT, Check};
+use crate::engine::eval::Values;
 use crate::engine::filter::Filter;
 use crate::engine::highlight::{RULE_LIMIT, Rule};
 use crate::engine::merge::{self, Merge};
 use crate::engine::refs::Gone;
 use crate::engine::scenario::Scenarios;
 use crate::engine::sheet::Frozen;
-use crate::engine::{Cell, Link, Pos, Sheet, Splice, Style};
+use crate::engine::{Cell, Link, Pos, Rect, Sheet, Splice, Style};
+use crate::review::Review;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
 use crate::versions;
@@ -110,10 +112,15 @@ pub struct Doc {
     pub revision: u64,
     /// When it was opened or made. Undo goes no further back.
     since: i64,
+    /// What agents changed that no person has looked at.
+    pub review: Option<Review>,
+    /// An agent made it and no person has changed it, so there is nothing to compare with.
+    pub is_agents: bool,
 }
 
 /// A whole workbook as it was. Sheets share their cells until one changes, so keeping many of
 /// these is cheap.
+#[derive(Clone)]
 pub struct Step {
     title: String,
     sheets: Vec<NamedSheet>,
@@ -121,6 +128,17 @@ pub struct Step {
     on: SheetId,
     /// The sheet on screen, shown instead when `on` isn't there.
     shown: SheetId,
+    pub review: Option<Review>,
+}
+
+impl Step {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn sheets(&self) -> &[NamedSheet] {
+        &self.sheets
+    }
 }
 
 /// The active cell, and the opposite corner of the rectangle selected from it.
@@ -137,6 +155,15 @@ impl Selection {
 
     pub fn rect(&self) -> crate::engine::Rect {
         crate::engine::Rect::new(self.active, self.far)
+    }
+}
+
+/// Replaces the references that name a sheet, wherever they are.
+fn relink(sheets: &mut [NamedSheet], name: &str, f: impl Fn(&Link) -> Option<Link>) {
+    for sheet in sheets {
+        sheet
+            .grid
+            .rewrite(|r| if r.names(name) { f(r) } else { Some(r.clone()) });
     }
 }
 
@@ -157,6 +184,8 @@ impl Doc {
             redo: Vec::new(),
             revision: 0,
             since: now_ms(),
+            review: None,
+            is_agents: false,
         }
     }
 
@@ -273,37 +302,79 @@ impl Doc {
     /// Inserts or deletes rows or columns of sheet `k`. Formulas on every sheet follow the cells
     /// they name.
     pub fn splice(&mut self, k: usize, edit: Splice) {
-        self.sheets[k].grid.splice(edit);
-        let name = self.sheets[k].name.clone();
-        self.relink(&name, |r| r.with(r.cells.spliced(edit)));
+        if let Some(review) = &mut self.review {
+            review.note_splice(&self.sheets[k], edit);
+        }
+        self.arrange(k, |sheets, k| {
+            sheets[k].grid.splice(edit);
+            let name = sheets[k].name.clone();
+            relink(sheets, &name, |r| r.with(r.cells.spliced(edit)));
+        });
     }
 
     /// Removes rows of sheet `k` together. Formulas on every sheet follow the cells they name.
     pub fn remove_rows(&mut self, k: usize, gone: &Gone) {
-        self.sheets[k].grid.remove_rows(gone);
-        let name = self.sheets[k].name.clone();
-        self.relink(&name, |r| r.with(r.cells.without(gone)));
+        self.arrange(k, |sheets, k| {
+            sheets[k].grid.remove_rows(gone);
+            let name = sheets[k].name.clone();
+            relink(sheets, &name, |r| r.with(r.cells.without(gone)));
+        });
+    }
+
+    /// Reorders the rows of `region` on sheet `k` by one column, going by `values`.
+    pub fn sort(&mut self, k: usize, region: Rect, col: u32, descending: bool, values: &Values) {
+        if let Some(review) = &mut self.review {
+            review.note_sort(&self.sheets[k], region, col);
+        }
+        self.arrange(k, |sheets, k| {
+            let NamedSheet { name, grid, .. } = &mut sheets[k];
+            grid.sort(name, region, col, descending, values);
+        });
     }
 
     /// Renames sheet `k`, in formulas too.
     pub fn rename_sheet(&mut self, k: usize, name: String) {
-        let old = std::mem::replace(&mut self.sheets[k].name, name.clone());
-        self.relink(&old, |r| Some(r.on(Some(&name))));
+        if let Some(review) = &mut self.review {
+            review.note_rename(&self.sheets[k].name, &name);
+        }
+        self.arrange(k, |sheets, k| {
+            let old = std::mem::replace(&mut sheets[k].name, name.clone());
+            relink(sheets, &old, |r| Some(r.on(Some(&name))));
+        });
     }
 
     /// Deletes sheet `k`. Formulas that read it show #REF!, so a new sheet with its name can't
     /// take its place unnoticed.
     pub fn remove_sheet(&mut self, k: usize) {
-        let gone = self.sheets.remove(k);
-        self.relink(&gone.name, |_| None);
+        self.arrange(k, |sheets, k| {
+            let gone = sheets.remove(k);
+            relink(sheets, &gone.name, |_| None);
+        });
     }
 
-    /// Replaces the references that name a sheet, wherever they are.
-    fn relink(&mut self, name: &str, f: impl Fn(&Link) -> Option<Link>) {
-        for sheet in &mut self.sheets {
-            sheet
-                .grid
-                .rewrite(|r| if r.names(name) { f(r) } else { Some(r.clone()) });
+    /// Moves cells of sheet `k` about, also in what a review compares with, so that the same cells
+    /// stay side by side.
+    fn arrange(&mut self, k: usize, f: impl Fn(&mut Vec<NamedSheet>, usize)) {
+        let id = self.sheets[k].id;
+        f(&mut self.sheets, k);
+        if let Some(review) = &mut self.review {
+            for sheets in [&mut review.was, &mut review.last] {
+                if let Some(k) = sheets.iter().position(|s| s.id == id) {
+                    f(sheets, k);
+                }
+            }
+        }
+    }
+
+    /// Has a review take in the change just made, and ends it once nothing is left of it.
+    pub fn follow(&mut self, by_agent: bool) {
+        let Some(review) = &mut self.review else {
+            return;
+        };
+        review.begin(by_agent);
+        review.follow(&self.title, &self.sheets);
+        if review.is_done(&self.sheets) {
+            self.review = None;
         }
     }
 
@@ -351,6 +422,7 @@ impl Doc {
             sheets: self.sheets.clone(),
             on,
             shown: self.sheet().id,
+            review: self.review.clone(),
         }
     }
 
@@ -379,6 +451,8 @@ impl Doc {
         self.sheets = sheets;
         self.activate(shown);
         self.revision += 1;
+        self.is_agents = false;
+        self.follow(false);
     }
 
     pub fn is_titled(&self, step: &Step) -> bool {
@@ -395,6 +469,7 @@ impl Doc {
     pub fn go_to(&mut self, step: Step) -> Step {
         let back = self.step(step.on);
         self.title = step.title;
+        self.review = step.review;
         self.sheets = step.sheets;
         for sheet in &mut self.sheets {
             if let Some(now) = back.sheets.iter().find(|s| s.id == sheet.id) {

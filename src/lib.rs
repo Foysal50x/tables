@@ -26,6 +26,7 @@ mod plot;
 #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
 mod print;
 mod region;
+mod review;
 mod samples;
 mod scenario;
 mod search;
@@ -167,6 +168,8 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "clean"),
         item!("Table", "health"),
         item!("Table", "why"),
+        #[cfg(unix)]
+        item!("Table", "review"),
         item!("Table", "summarize"),
         item!("Table", "chart"),
         item!("Table", "scenarios"),
